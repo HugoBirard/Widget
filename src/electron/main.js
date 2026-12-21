@@ -1,9 +1,10 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut } = require('electron');
-const { loadConfig, saveConfig, DEFAULT_CONFIG, deepMerge } = require('../shared/config');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, dialog } = require('electron');
+const { loadConfig, saveConfig, ensureStickersDir, STICKERS_DIR, DEFAULT_CONFIG, deepMerge } = require('../shared/config');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
@@ -17,15 +18,17 @@ let config = loadConfig();
 let peekMode = false;
 let tray = null;
 let pinHelper = null;
-const windows = new Map();
+let studioWin = null;
+const windows = new Map();        // widgetName -> BrowserWindow
+const stickerWindows = new Map(); // stickerId  -> BrowserWindow
 
 const PEEK_SHORTCUT = 'Alt+W';
 
 const WIDGET_META = {
-  clock:  { title: 'Horloge & Météo', minW: 270, minH: 190 },
-  stocks: { title: 'Bourse & Crypto', minW: 290, minH: 240 },
-  system: { title: 'Monitoring PC',   minW: 260, minH: 185 },
-  notes:  { title: 'Notes & To-Do',   minW: 260, minH: 220 }
+  clock:  { title: 'Horloge & Météo', minW: 260, minH: 150 },
+  stocks: { title: 'Bourse & Crypto', minW: 270, minH: 200 },
+  system: { title: 'Monitoring PC',   minW: 250, minH: 155 },
+  notes:  { title: 'Notes & To-Do',   minW: 250, minH: 200 }
 };
 
 function startPinHelper() {
@@ -53,9 +56,13 @@ function getNativeHwndInt(win) {
   }
 }
 
+function getAllDesktopWindows() {
+  return [...windows.values(), ...stickerWindows.values()];
+}
+
 function writePinCommand(cmd, targetWindows = null) {
   if (process.platform !== 'win32') return;
-  const list = targetWindows || [...windows.values()];
+  const list = targetWindows || getAllDesktopWindows();
   if (!pinHelper) startPinHelper();
   const ids = list
     .filter((w) => w && !w.isDestroyed())
@@ -65,7 +72,7 @@ function writePinCommand(cmd, targetWindows = null) {
     try {
       pinHelper.stdin.write(`${cmd} ${ids.join(',')}\n`);
     } catch {
-      // ignore pipe write errors during shutdown
+      // ignore during shutdown
     }
   }
 }
@@ -78,7 +85,7 @@ function pinWindowsToDesktop(targetWindows = null) {
 
 function sendWindowsToDesktopBottom(targetWindows = null) {
   if (peekMode || !config.locked) return;
-  const list = targetWindows || [...windows.values()];
+  const list = targetWindows || getAllDesktopWindows();
 
   if (process.platform === 'win32') {
     writePinCommand('bottom', list);
@@ -97,36 +104,42 @@ function createTrayIcon() {
   return img.resize({ width: 16, height: 16 });
 }
 
-function clampBounds(bounds) {
+function clampBounds(bounds, minW = 80, minH = 80) {
   const display = screen.getPrimaryDisplay().bounds;
-  const width = Math.min(bounds.width || 320, display.width);
-  const height = Math.min(bounds.height || 240, display.height);
+  const width = Math.max(minW, Math.min(bounds.width || 300, display.width));
+  const height = Math.max(minH, Math.min(bounds.height || 220, display.height));
   const x = Math.max(display.x, Math.min(bounds.x ?? display.x + 22, display.x + display.width - width));
   const y = Math.max(display.y, Math.min(bounds.y ?? display.y + 44, display.y + display.height - height));
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
-function createWidgetWindow(name) {
-  if (windows.has(name)) {
-    const existing = windows.get(name);
-    if (!existing.isDestroyed()) {
-      existing.showInactive();
-      if (!peekMode && config.locked) sendWindowsToDesktopBottom([existing]);
-      return existing;
+function resolveStickerUrls(stickers) {
+  return (stickers || []).map((s) => {
+    if (s.kind === 'image' && s.value && !s.value.startsWith('http') && !s.value.startsWith('data:') && !s.value.startsWith('file:')) {
+      const fullPath = path.isAbsolute(s.value) ? s.value : path.join(STICKERS_DIR, s.value);
+      return { ...s, srcUrl: fs.existsSync(fullPath) ? pathToFileURL(fullPath).href : '' };
     }
-  }
+    return { ...s, srcUrl: s.value || '' };
+  });
+}
 
-  const wCfg = config.widgets[name] || DEFAULT_CONFIG.widgets[name];
-  const meta = WIDGET_META[name];
-  const bounds = clampBounds(wCfg);
+function getClientState() {
+  return {
+    ...config,
+    stickers: resolveStickerUrls(config.stickers),
+    peekMode,
+    peekShortcut: PEEK_SHORTCUT
+  };
+}
 
+function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBoundsChange, onClosed }) {
   const winOptions = {
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
-    minWidth: meta.minW,
-    minHeight: meta.minH,
+    minWidth: minW,
+    minHeight: minH,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -139,7 +152,7 @@ function createWidgetWindow(name) {
     skipTaskbar: true,
     alwaysOnTop: false,
     show: false,
-    title: `Adwaita Widget — ${meta.title}`,
+    title,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -148,7 +161,6 @@ function createWidgetWindow(name) {
     }
   };
 
-  // On Linux X11/Wayland, type 'desktop' pins behind normal windows unless peeking
   if (process.platform === 'linux') {
     winOptions.type = 'desktop';
   }
@@ -159,15 +171,15 @@ function createWidgetWindow(name) {
     try {
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
     } catch {
-      // ignore if unsupported
+      // ignore
     }
   }
 
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
-  win.loadFile(htmlPath, { query: { widget: name } });
+  win.loadFile(htmlPath, { query });
 
   win.once('ready-to-show', () => {
-    if (!config.gameMode && config.widgets[name]?.enabled) {
+    if (!config.gameMode) {
       win.showInactive();
       pinWindowsToDesktop([win]);
       if (peekMode) {
@@ -179,7 +191,6 @@ function createWidgetWindow(name) {
     }
   });
 
-  // Keep widget strictly behind all application windows when not peeking / editing
   win.on('focus', () => {
     if (!peekMode && config.locked) {
       sendWindowsToDesktopBottom([win]);
@@ -198,45 +209,133 @@ function createWidgetWindow(name) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       if (win.isDestroyed()) return;
-      const b = win.getBounds();
-      config.widgets[name] = {
-        ...config.widgets[name],
-        x: b.x,
-        y: b.y,
-        width: b.width,
-        height: b.height
-      };
-      saveConfig(config);
+      onBoundsChange(win.getBounds());
     }, 250);
   };
 
   win.on('moved', scheduleBoundsSave);
   win.on('resized', scheduleBoundsSave);
-  win.on('closed', () => {
-    windows.delete(name);
+  win.on('closed', onClosed);
+
+  return win;
+}
+
+function createWidgetWindow(name) {
+  if (windows.has(name)) {
+    const existing = windows.get(name);
+    if (!existing.isDestroyed()) {
+      existing.showInactive();
+      if (!peekMode && config.locked) sendWindowsToDesktopBottom([existing]);
+      return existing;
+    }
+  }
+
+  const wCfg = config.widgets[name] || DEFAULT_CONFIG.widgets[name];
+  const meta = WIDGET_META[name];
+  const bounds = clampBounds(wCfg, meta.minW, meta.minH);
+
+  const win = createDesktopSurfaceWindow({
+    id: name,
+    title: `Adwaita Widget — ${meta.title}`,
+    bounds,
+    minW: meta.minW,
+    minH: meta.minH,
+    query: { widget: name },
+    onBoundsChange: (b) => {
+      config.widgets[name] = { ...config.widgets[name], x: b.x, y: b.y, width: b.width, height: b.height };
+      saveConfig(config);
+    },
+    onClosed: () => windows.delete(name)
   });
 
   windows.set(name, win);
   return win;
 }
 
-function getClientState() {
-  return { ...config, peekMode, peekShortcut: PEEK_SHORTCUT };
+function createStickerWindow(sticker) {
+  if (stickerWindows.has(sticker.id)) {
+    const existing = stickerWindows.get(sticker.id);
+    if (!existing.isDestroyed()) {
+      existing.showInactive();
+      if (!peekMode && config.locked) sendWindowsToDesktopBottom([existing]);
+      return existing;
+    }
+  }
+
+  const bounds = clampBounds(sticker, 70, 70);
+  const win = createDesktopSurfaceWindow({
+    id: sticker.id,
+    title: `Adwaita Sticker — ${sticker.name || sticker.id}`,
+    bounds,
+    minW: 70,
+    minH: 70,
+    query: { sticker: sticker.id },
+    onBoundsChange: (b) => {
+      config.stickers = (config.stickers || []).map((s) =>
+        s.id === sticker.id ? { ...s, x: b.x, y: b.y, width: b.width, height: b.height } : s
+      );
+      saveConfig(config);
+    },
+    onClosed: () => stickerWindows.delete(sticker.id)
+  });
+
+  stickerWindows.set(sticker.id, win);
+  return win;
+}
+
+function openStudioWindow(tab = 'style') {
+  if (studioWin && !studioWin.isDestroyed()) {
+    studioWin.show();
+    studioWin.focus();
+    studioWin.webContents.send('config-updated', getClientState());
+    return;
+  }
+
+  const display = screen.getPrimaryDisplay().workArea;
+  const width = 760;
+  const height = 620;
+  studioWin = new BrowserWindow({
+    x: Math.round(display.x + (display.width - width) / 2),
+    y: Math.round(display.y + (display.height - height) / 2),
+    width,
+    height,
+    minWidth: 640,
+    minHeight: 520,
+    title: 'Studio — Personnalisation & Stickers',
+    backgroundColor: '#11111b',
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, '..', 'renderer', 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
+  studioWin.loadFile(htmlPath, { query: { studio: '1', tab } });
+  studioWin.on('closed', () => {
+    studioWin = null;
+  });
 }
 
 function broadcastConfig() {
   const payload = getClientState();
-  for (const win of windows.values()) {
+  for (const win of getAllDesktopWindows()) {
     if (!win.isDestroyed()) {
       win.setMovable(!config.locked);
       win.setResizable(!config.locked);
       win.webContents.send('config-updated', payload);
     }
   }
+  if (studioWin && !studioWin.isDestroyed()) {
+    studioWin.webContents.send('config-updated', payload);
+  }
 }
 
 function applyZOrder() {
-  for (const win of windows.values()) {
+  for (const win of getAllDesktopWindows()) {
     if (win.isDestroyed() || !win.isVisible()) continue;
     if (peekMode || !config.locked) {
       win.setAlwaysOnTop(true, peekMode ? 'screen-saver' : 'floating');
@@ -265,6 +364,7 @@ function togglePeekMode() {
 }
 
 function syncWindows() {
+  // Sync standard widgets
   for (const name of Object.keys(WIDGET_META)) {
     const shouldShow = !config.gameMode && Boolean(config.widgets[name]?.enabled);
     const existing = windows.get(name);
@@ -275,13 +375,37 @@ function syncWindows() {
         existing.showInactive();
       }
     } else if (existing && !existing.isDestroyed()) {
-      if (config.gameMode) {
-        existing.hide();
-      } else {
-        existing.close();
-      }
+      if (config.gameMode) existing.hide();
+      else existing.close();
     }
   }
+
+  // Sync decorative stickers
+  const activeIds = new Set();
+  for (const stk of config.stickers || []) {
+    activeIds.add(stk.id);
+    const shouldShow = !config.gameMode && stk.enabled !== false;
+    const existing = stickerWindows.get(stk.id);
+    if (shouldShow) {
+      if (!existing || existing.isDestroyed()) {
+        createStickerWindow(stk);
+      } else if (!existing.isVisible()) {
+        existing.showInactive();
+      }
+    } else if (existing && !existing.isDestroyed()) {
+      if (config.gameMode) existing.hide();
+      else existing.close();
+    }
+  }
+
+  // Close windows of deleted stickers
+  for (const [id, win] of stickerWindows.entries()) {
+    if (!activeIds.has(id)) {
+      if (!win.isDestroyed()) win.close();
+      stickerWindows.delete(id);
+    }
+  }
+
   applyZOrder();
   broadcastConfig();
   rebuildTrayMenu();
@@ -308,7 +432,7 @@ function resetPositions() {
     };
     const win = windows.get(name);
     if (win && !win.isDestroyed()) {
-      win.setBounds(clampBounds(def));
+      win.setBounds(clampBounds(def, WIDGET_META[name].minW, WIDGET_META[name].minH));
     }
   }
   saveConfig(config);
@@ -332,6 +456,15 @@ function rebuildTrayMenu() {
   const isEditing = !config.locked;
   const menu = Menu.buildFromTemplate([
     { label: 'Hypr / Adwaita Widgets', enabled: false },
+    { type: 'separator' },
+    {
+      label: '🎨 Studio : Styles, Formes & Stickers…',
+      click: () => openStudioWindow('style')
+    },
+    {
+      label: '✨ Créer / Gérer mes Stickers…',
+      click: () => openStudioWindow('stickers')
+    },
     { type: 'separator' },
     {
       label: peekMode ? `👁 Quitter l'aperçu (${PEEK_SHORTCUT})` : `👁 Voir à travers les fenêtres (${PEEK_SHORTCUT})`,
@@ -386,7 +519,7 @@ function rebuildTrayMenu() {
       ? `Adwaita Widgets — Aperçu (${PEEK_SHORTCUT})`
       : isEditing
       ? 'Adwaita Widgets — Mode modification'
-      : `Adwaita Widgets (Collés au bureau · ${PEEK_SHORTCUT} pour aperçu)`
+      : `Adwaita Widgets (Collés au bureau · ${PEEK_SHORTCUT})`
   );
   tray.setContextMenu(menu);
 }
@@ -398,6 +531,7 @@ ipcMain.handle('update-config', (_event, patch) => {
   config = deepMerge(config, patch);
   if (Array.isArray(patch.stocks)) config.stocks = patch.stocks;
   if (Array.isArray(patch.notes)) config.notes = patch.notes;
+  if (Array.isArray(patch.stickers)) config.stickers = patch.stickers;
   saveConfig(config);
   syncWindows();
   return getClientState();
@@ -410,6 +544,89 @@ ipcMain.handle('toggle-edit-mode', () => {
 
 ipcMain.handle('toggle-peek-mode', () => {
   togglePeekMode();
+  return getClientState();
+});
+
+ipcMain.handle('reset-positions', () => {
+  resetPositions();
+  return getClientState();
+});
+
+ipcMain.handle('open-studio', (_event, tab = 'style') => {
+  openStudioWindow(tab);
+  return true;
+});
+
+ipcMain.handle('pick-sticker-image', async () => {
+  const res = await dialog.showOpenDialog(studioWin || undefined, {
+    title: 'Choisir une image ou un GIF animé pour le sticker',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Images & GIF animés', extensions: ['png', 'gif', 'webp', 'svg', 'jpg', 'jpeg', 'apng'] }
+    ]
+  });
+  if (res.canceled || !res.filePaths?.length) return null;
+
+  const src = res.filePaths[0];
+  const ext = path.extname(src) || '.png';
+  const base = path.basename(src, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+  const fileName = `${base}-${Date.now()}${ext}`;
+  const dir = ensureStickersDir();
+  const dest = path.join(dir, fileName);
+  fs.copyFileSync(src, dest);
+  return { fileName, displayName: path.basename(src, ext), srcUrl: pathToFileURL(dest).href };
+});
+
+ipcMain.handle('add-sticker', (_event, sticker) => {
+  const display = screen.getPrimaryDisplay().workArea;
+  const count = (config.stickers || []).length;
+  const size = Math.max(70, Math.min(380, Number(sticker.size || 140)));
+  const created = {
+    id: `stk-${Date.now()}`,
+    name: sticker.name || 'Sticker',
+    kind: sticker.kind || 'builtin',
+    value: sticker.value || 'crystal',
+    anim: sticker.anim || 'float',
+    opacity: sticker.opacity ?? 0.95,
+    rotation: Number(sticker.rotation || 0),
+    color: sticker.color || '#33ccff',
+    enabled: true,
+    x: Math.round(display.x + display.width - size - 48 - (count % 4) * 32),
+    y: Math.round(display.y + 64 + (count % 4) * 36),
+    width: size,
+    height: size
+  };
+  config.stickers = [...(config.stickers || []), created];
+  saveConfig(config);
+  syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('update-sticker', (_event, { id, patch }) => {
+  config.stickers = (config.stickers || []).map((s) => {
+    if (s.id !== id) return s;
+    const next = { ...s, ...patch };
+    if (patch.size) {
+      const sz = Math.max(70, Math.min(420, Number(patch.size)));
+      next.width = sz;
+      next.height = sz;
+      const win = stickerWindows.get(id);
+      if (win && !win.isDestroyed()) {
+        const b = win.getBounds();
+        win.setBounds(clampBounds({ x: b.x, y: b.y, width: sz, height: sz }, 70, 70));
+      }
+    }
+    return next;
+  });
+  saveConfig(config);
+  syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('delete-sticker', (_event, id) => {
+  config.stickers = (config.stickers || []).filter((s) => s.id !== id);
+  saveConfig(config);
+  syncWindows();
   return getClientState();
 });
 
@@ -441,16 +658,23 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-transparent-visuals');
 }
 
-const editTriggerPath = path.join(os.tmpdir(), 'adwaita-widgets-edit.trigger');
+const editTriggerPath   = path.join(os.tmpdir(), 'adwaita-widgets-edit.trigger');
+const studioTriggerPath = path.join(os.tmpdir(), 'adwaita-widgets-studio.trigger');
+
 function startExternalTriggerWatcher() {
-  try {
-    if (fs.existsSync(editTriggerPath)) fs.unlinkSync(editTriggerPath);
-  } catch {}
+  for (const p of [editTriggerPath, studioTriggerPath]) {
+    try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
+  }
   setInterval(() => {
     try {
       if (fs.existsSync(editTriggerPath)) {
         fs.unlinkSync(editTriggerPath);
         setEditMode(config.locked);
+      }
+      if (fs.existsSync(studioTriggerPath)) {
+        const tab = fs.readFileSync(studioTriggerPath, 'utf8').trim() || 'style';
+        fs.unlinkSync(studioTriggerPath);
+        openStudioWindow(tab);
       }
     } catch {}
   }, 400);
@@ -463,7 +687,6 @@ app.whenReady().then(() => {
 
   startPinHelper();
 
-  // Global cross-platform shortcut (Alt+W) to peek widgets over all open windows
   globalShortcut.register(PEEK_SHORTCUT, () => {
     togglePeekMode();
   });
@@ -484,9 +707,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
-    try {
-      pinHelper.stdin.write('exit\n');
-    } catch {}
+    try { pinHelper.stdin.write('exit\n'); } catch {}
   }
 });
 

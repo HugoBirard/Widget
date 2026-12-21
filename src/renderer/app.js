@@ -1,4 +1,4 @@
-// Universal client for Hypr / Adwaita Desktop Widgets (Electron + Web server)
+// Universal client for Hypr / Adwaita Widgets, Decorative Stickers, and Studio Customizer
 const api = window.widgetAPI || {
   mode: 'web',
   platform: 'web',
@@ -11,6 +11,23 @@ const api = window.widgetAPI || {
     })).json(),
   toggleEditMode: async () => api.getConfig(),
   togglePeekMode: async () => api.getConfig(),
+  resetPositions: async () => api.getConfig(),
+  openStudio: async () => { window.location.search = '?studio=1'; },
+  pickStickerImage: async () => null,
+  addSticker: async (sticker) =>
+    (await fetch('/api/stickers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sticker)
+    })).json(),
+  updateSticker: async (id, patch) =>
+    (await fetch(`/api/stickers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch)
+    })).json(),
+  deleteSticker: async (id) =>
+    (await fetch(`/api/stickers/${encodeURIComponent(id)}`, { method: 'DELETE' })).json(),
   getStocks: async (symbols, force = false) => {
     const q = new URLSearchParams();
     if (symbols?.length) q.set('symbols', symbols.join(','));
@@ -29,14 +46,26 @@ const api = window.widgetAPI || {
 };
 
 const params = new URLSearchParams(window.location.search);
-const singleWidget = params.get('widget');
+const singleWidget  = params.get('widget');
+const singleSticker = params.get('sticker');
+const isStudio      = params.get('studio') === '1';
+const initialTab    = params.get('tab') || 'style';
 
 let state = null;
 const root = document.getElementById('root');
+const liveUpdaters = [];
 
 function applyGlobalTheme(cfg) {
   const locked = cfg.locked !== false;
-  document.documentElement.setAttribute('data-theme', cfg.theme === 'light' ? 'light' : 'dark');
+  const app = cfg.appearance || {};
+  const html = document.documentElement;
+  html.setAttribute('data-theme', cfg.theme === 'light' ? 'light' : 'dark');
+  html.setAttribute('data-style', app.style || 'hyprland');
+  html.setAttribute('data-shape', app.shape || 'rounded');
+  if (app.accent) html.style.setProperty('--accent', app.accent);
+  if (typeof app.bgOpacity === 'number') {
+    html.style.setProperty('--bg-opacity', String(app.bgOpacity));
+  }
   document.body.classList.toggle('locked', locked);
   document.body.classList.toggle('editing', !locked);
   document.body.classList.toggle('peeking', Boolean(cfg.peekMode));
@@ -132,7 +161,7 @@ const ICONS = {
 function editBannerHtml() {
   if (api.mode !== 'electron') return '';
   return `<div class="edit-banner">
-    <span>⇄ GLISSER POUR DÉPLACER</span>
+    <span>⇄ GLISSER · REDIMENSIONNER</span>
     <button class="edit-done-btn" data-action="finish-edit">✓ Verrouiller</button>
   </div>
   <div class="peek-banner">
@@ -199,14 +228,28 @@ function mountClockWidget(container) {
   const form = container.querySelector('[data-role="city-form"]');
   const input = form.querySelector('input');
 
+  const applyDisplay = () => {
+    const d = state.display?.clock || {};
+    secEl.classList.toggle('hidden', d.showSeconds === false);
+    dateEl.classList.toggle('hidden', d.showDate === false);
+    wxEl.classList.toggle('hidden', d.showWeather === false);
+  };
+
   const tick = () => {
+    const d = state.display?.clock || {};
     const now = new Date();
-    hmEl.textContent = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    hmEl.textContent = now.toLocaleTimeString('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: d.format24h === false
+    });
     secEl.textContent = String(now.getSeconds()).padStart(2, '0');
     dateEl.textContent = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   };
+  applyDisplay();
   tick();
   setInterval(tick, 1000);
+  liveUpdaters.push(() => { applyDisplay(); tick(); });
 
   const loadWx = async (force = false) => {
     const wx = await api.getWeather(state.city, force);
@@ -292,13 +335,20 @@ function mountStocksWidget(container) {
   const updatedEl = container.querySelector('[data-role="updated"]');
   const form = container.querySelector('[data-role="add-form"]');
   const input = form.querySelector('input');
+  let lastQuotes = [];
 
   const renderQuotes = (quotes) => {
-    if (!quotes || !quotes.length) {
+    lastQuotes = quotes || [];
+    const d = state.display?.stocks || {};
+    const showSpark = d.showSparkline !== false;
+    const showName = d.showName !== false;
+    const compact = Boolean(d.compact);
+
+    if (!lastQuotes.length) {
       listEl.innerHTML = `<div class="empty-state">Clique sur + pour suivre une action ou crypto.</div>`;
       return;
     }
-    listEl.innerHTML = quotes
+    listEl.innerHTML = lastQuotes
       .map((q) => {
         const isUp = q.changePercent > 0.005;
         const isDown = q.changePercent < -0.005;
@@ -306,12 +356,12 @@ function mountStocksWidget(container) {
         const sign = isUp ? '+' : '';
         const pct = q.error ? 'Err' : `${sign}${q.changePercent.toFixed(2)}%`;
         return `
-          <div class="stock-row" data-symbol="${escapeHtml(q.symbol)}">
+          <div class="stock-row ${showSpark ? '' : 'no-spark'} ${compact ? 'compact' : ''}" data-symbol="${escapeHtml(q.symbol)}">
             <div class="stock-info">
               <div class="stock-symbol">${escapeHtml(q.symbol)}</div>
-              <div class="stock-name">${escapeHtml(q.name)}</div>
+              ${showName ? `<div class="stock-name">${escapeHtml(q.name)}</div>` : ''}
             </div>
-            ${buildSparklineSvg(q.sparkline, !isDown)}
+            ${showSpark ? buildSparklineSvg(q.sparkline, !isDown) : ''}
             <div class="stock-values">
               <div class="stock-price">${formatPrice(q.price, q.currencySymbol)}</div>
               <span class="stock-badge ${cls}">${pct}</span>
@@ -332,6 +382,7 @@ function mountStocksWidget(container) {
 
   loadStocks();
   setInterval(() => loadStocks(false), 60 * 1000);
+  liveUpdaters.push(() => renderQuotes(lastQuotes));
 
   container.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
@@ -377,25 +428,25 @@ function mountSystemWidget(container) {
             ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
           </div>
         </div>
-        <div class="sys-os-pill">
+        <div class="sys-os-pill" data-role="os-box">
           <span data-role="os">Chargement...</span>
           <span data-role="arch"></span>
         </div>
-        <div class="metric-block">
+        <div class="metric-block" data-role="cpu-box">
           <div class="metric-top">
             <span class="metric-label">Processeur (CPU)</span>
             <span class="metric-val" data-role="cpu-val">0%</span>
           </div>
           <div class="progress-track"><div class="progress-fill" data-role="cpu-bar" style="width:0%"></div></div>
         </div>
-        <div class="metric-block">
+        <div class="metric-block" data-role="ram-box">
           <div class="metric-top">
             <span class="metric-label">Mémoire (RAM)</span>
             <span class="metric-val" data-role="ram-val">0 / 0 Go</span>
           </div>
           <div class="progress-track"><div class="progress-fill" data-role="ram-bar" style="width:0%"></div></div>
         </div>
-        <div class="sys-footer">
+        <div class="sys-footer" data-role="foot-box">
           <span data-role="cores">— threads</span>
           <span data-role="uptime">Uptime —</span>
         </div>
@@ -404,6 +455,10 @@ function mountSystemWidget(container) {
   `;
 
   bindCommonEditActions(container);
+  const osBox = container.querySelector('[data-role="os-box"]');
+  const cpuBox = container.querySelector('[data-role="cpu-box"]');
+  const ramBox = container.querySelector('[data-role="ram-box"]');
+  const footBox = container.querySelector('[data-role="foot-box"]');
   const osEl = container.querySelector('[data-role="os"]');
   const archEl = container.querySelector('[data-role="arch"]');
   const cpuVal = container.querySelector('[data-role="cpu-val"]');
@@ -412,6 +467,14 @@ function mountSystemWidget(container) {
   const ramBar = container.querySelector('[data-role="ram-bar"]');
   const coresEl = container.querySelector('[data-role="cores"]');
   const uptimeEl = container.querySelector('[data-role="uptime"]');
+
+  const applyDisplay = () => {
+    const d = state.display?.system || {};
+    osBox.classList.toggle('hidden', d.showOs === false);
+    cpuBox.classList.toggle('hidden', d.showCpu === false);
+    ramBox.classList.toggle('hidden', d.showRam === false);
+    footBox.classList.toggle('hidden', d.showFooter === false);
+  };
 
   const barClass = (pct) => (pct >= 85 ? 'progress-fill high' : pct >= 65 ? 'progress-fill warn' : 'progress-fill');
 
@@ -430,8 +493,10 @@ function mountSystemWidget(container) {
     uptimeEl.textContent = `Uptime ${formatUptime(s.uptimeSec)}`;
   };
 
+  applyDisplay();
   refresh();
   setInterval(refresh, 2500);
+  liveUpdaters.push(applyDisplay);
 
   container.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="close"]')) api.hideWidget('system');
@@ -477,13 +542,13 @@ function mountNotesWidget(container) {
           <input type="checkbox" ${n.done ? 'checked' : ''} data-action="toggle" data-id="${escapeHtml(n.id)}" />
           <span class="note-text">${escapeHtml(n.text)}</span>
           <button class="icon-btn danger" data-action="delete" data-id="${escapeHtml(n.id)}" title="Supprimer">×</button>
-        </div>
-      `
+        </div>`
       )
       .join('');
   };
 
   renderNotes();
+  liveUpdaters.push(renderNotes);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -515,15 +580,59 @@ function mountNotesWidget(container) {
   });
 }
 
+/* ================= SINGLE DECORATIVE STICKER WINDOW ================= */
+function mountSingleSticker(container, stickerId) {
+  document.body.classList.add('sticker-mode');
+
+  const renderSticker = () => {
+    const stk = (state.stickers || []).find((s) => s.id === stickerId);
+    if (!stk) {
+      container.innerHTML = '';
+      return;
+    }
+    container.innerHTML = `
+      <div class="sticker-wrapper">
+        <div class="sticker-edit-chip">
+          <button class="edit-done-btn" data-action="finish-edit" title="Verrouiller">✓</button>
+          <button class="peek-close-btn" data-action="del-sticker" title="Supprimer">×</button>
+        </div>
+        ${window.renderStickerVisual(stk)}
+      </div>
+    `;
+  };
+
+  renderSticker();
+  liveUpdaters.push(renderSticker);
+
+  container.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="finish-edit"]')) {
+      api.toggleEditMode();
+    } else if (e.target.closest('[data-action="del-sticker"]')) {
+      api.deleteSticker(stickerId);
+    }
+  });
+}
+
 /* ================= BOOTSTRAP ================= */
 async function init() {
   state = await api.getConfig();
   applyGlobalTheme(state);
 
+  if (isStudio && window.mountStudioApp) {
+    window.mountStudioApp(root, api, state, initialTab);
+    return;
+  }
+
   api.onConfigUpdated((newCfg) => {
     state = newCfg;
     applyGlobalTheme(state);
+    for (const fn of liveUpdaters) fn();
   });
+
+  if (singleSticker) {
+    mountSingleSticker(root, singleSticker);
+    return;
+  }
 
   const mountMap = {
     clock: mountClockWidget,
@@ -538,6 +647,7 @@ async function init() {
     return;
   }
 
+  // Universal Web Dashboard Mode
   document.body.classList.add('dashboard-mode');
   root.innerHTML = `
     <header class="web-topbar">
@@ -545,7 +655,10 @@ async function init() {
         <img src="./assets/icon.svg" alt="icon" />
         <span>Hypr / Adwaita Desktop Widgets</span>
       </div>
-      <button class="pill-btn" id="theme-toggle">${state.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}</button>
+      <div style="display:flex;gap:8px;">
+        <button class="pill-btn" id="open-studio">🎨 Studio & Stickers</button>
+        <button class="pill-btn" id="theme-toggle">${state.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}</button>
+      </div>
     </header>
     <div class="dashboard-grid">
       <div id="slot-clock"></div>
@@ -560,6 +673,7 @@ async function init() {
   mountSystemWidget(document.getElementById('slot-system'));
   mountNotesWidget(document.getElementById('slot-notes'));
 
+  document.getElementById('open-studio').addEventListener('click', () => api.openStudio('style'));
   const toggleBtn = document.getElementById('theme-toggle');
   toggleBtn.addEventListener('click', async () => {
     const nextTheme = state.theme === 'dark' ? 'light' : 'dark';

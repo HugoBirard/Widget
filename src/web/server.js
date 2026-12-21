@@ -3,7 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, saveConfig, deepMerge } = require('../shared/config');
+const { loadConfig, saveConfig, STICKERS_DIR, deepMerge } = require('../shared/config');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
@@ -17,6 +17,10 @@ const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
   '.json': 'application/json; charset=utf-8'
 };
 
@@ -33,7 +37,7 @@ function readBody(req) {
     let data = '';
     req.on('data', (chunk) => {
       data += chunk;
-      if (data.length > 1e6) reject(new Error('Body too large'));
+      if (data.length > 2e6) reject(new Error('Body too large'));
     });
     req.on('end', () => {
       try {
@@ -48,12 +52,22 @@ function readBody(req) {
 
 let config = loadConfig();
 
+function formatWebConfig() {
+  return {
+    ...config,
+    stickers: (config.stickers || []).map((s) => ({
+      ...s,
+      srcUrl: s.kind === 'image' && s.value && !s.value.startsWith('http') ? `/stickers/${encodeURIComponent(path.basename(s.value))}` : s.value
+    }))
+  };
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
 
     if (url.pathname === '/api/config' && req.method === 'GET') {
-      return sendJson(res, 200, config);
+      return sendJson(res, 200, formatWebConfig());
     }
 
     if (url.pathname === '/api/config' && req.method === 'POST') {
@@ -61,8 +75,58 @@ const server = http.createServer(async (req, res) => {
       config = deepMerge(config, patch);
       if (Array.isArray(patch.stocks)) config.stocks = patch.stocks;
       if (Array.isArray(patch.notes)) config.notes = patch.notes;
+      if (Array.isArray(patch.stickers)) config.stickers = patch.stickers;
       saveConfig(config);
-      return sendJson(res, 200, config);
+      return sendJson(res, 200, formatWebConfig());
+    }
+
+    if (url.pathname === '/api/stickers' && req.method === 'POST') {
+      const sticker = await readBody(req);
+      const created = {
+        id: `stk-${Date.now()}`,
+        name: sticker.name || 'Sticker',
+        kind: sticker.kind || 'builtin',
+        value: sticker.value || 'crystal',
+        anim: sticker.anim || 'float',
+        opacity: sticker.opacity ?? 0.95,
+        rotation: Number(sticker.rotation || 0),
+        color: sticker.color || '#33ccff',
+        enabled: true,
+        x: 100,
+        y: 100,
+        width: Number(sticker.size || 140),
+        height: Number(sticker.size || 140)
+      };
+      config.stickers = [...(config.stickers || []), created];
+      saveConfig(config);
+      return sendJson(res, 200, formatWebConfig());
+    }
+
+    if (url.pathname.startsWith('/api/stickers/')) {
+      const id = decodeURIComponent(url.pathname.slice('/api/stickers/'.length));
+      if (req.method === 'PATCH') {
+        const patch = await readBody(req);
+        config.stickers = (config.stickers || []).map((s) => (s.id === id ? { ...s, ...patch } : s));
+        saveConfig(config);
+        return sendJson(res, 200, formatWebConfig());
+      }
+      if (req.method === 'DELETE') {
+        config.stickers = (config.stickers || []).filter((s) => s.id !== id);
+        saveConfig(config);
+        return sendJson(res, 200, formatWebConfig());
+      }
+    }
+
+    if (url.pathname.startsWith('/stickers/')) {
+      const name = path.basename(decodeURIComponent(url.pathname.slice('/stickers/'.length)));
+      const full = path.resolve(STICKERS_DIR, name);
+      if (full.startsWith(STICKERS_DIR) && fs.existsSync(full)) {
+        const ext = path.extname(full).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        return fs.createReadStream(full).pipe(res);
+      }
+      res.writeHead(404);
+      return res.end('Not Found');
     }
 
     if (url.pathname === '/api/stocks') {
@@ -84,7 +148,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, getSystemStats());
     }
 
-    // Static renderer files
     let filePath = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
     const resolved = path.resolve(RENDERER_DIR, filePath);
     if (!resolved.startsWith(RENDERER_DIR) || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
@@ -101,6 +164,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  Adwaita Widgets (Mode Web universel)`);
-  console.log(`  Ouvre http://127.0.0.1:${PORT} dans ton navigateur ou Lively Wallpaper !\n`);
+  console.log(`\n  Hypr / Adwaita Widgets (Mode Web universel)`);
+  console.log(`  Dashboard : http://127.0.0.1:${PORT}`);
+  console.log(`  Studio    : http://127.0.0.1:${PORT}/?studio=1\n`);
 });

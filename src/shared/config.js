@@ -17,24 +17,66 @@ function getConfigDir() {
 
 const CONFIG_DIR = getConfigDir();
 const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json');
+const STICKERS_DIR = path.join(CONFIG_DIR, 'stickers');
 
 const DEFAULT_CONFIG = {
   theme: 'dark', // 'dark' | 'light'
-  locked: true,  // Verrouille par defaut : deplacement uniquement en Mode modification
+  locked: true,  // Locked by default: movable only in Edit Mode
   gameMode: false,
-  opacity: 0.92,
   city: 'Paris',
   stocks: ['NVDA', 'AAPL', 'MSFT', '^GSPC', '^FCHI', 'BTC-USD'],
   notes: [
     { id: 'n1', text: 'Bienvenue sur Hypr / Adwaita Widgets', done: true },
-    { id: 'n2', text: 'Ajouter mes actions favorites', done: false }
+    { id: 'n2', text: 'Personnaliser via le Studio', done: false }
   ],
+  appearance: {
+    style: 'hyprland', // 'hyprland' | 'adwaita' | 'glass' | 'cyber' | 'minimal'
+    shape: 'rounded',  // 'rounded' | 'pill' | 'sharp' | 'cut'
+    accent: '#33ccff',
+    bgOpacity: 0.90
+  },
+  display: {
+    clock: {
+      format24h: true,
+      showSeconds: true,
+      showDate: true,
+      showWeather: true
+    },
+    stocks: {
+      showSparkline: true,
+      showName: true,
+      compact: false
+    },
+    system: {
+      showOs: true,
+      showCpu: true,
+      showRam: true,
+      showFooter: true
+    }
+  },
   widgets: {
     clock:  { enabled: true,  x: 22,   y: 44,  width: 332, height: 214 },
     system: { enabled: true,  x: 22,   y: 266, width: 332, height: 220 },
     stocks: { enabled: true,  x: 22,   y: 494, width: 332, height: 422 },
     notes:  { enabled: false, x: 1180, y: 44,  width: 332, height: 290 }
-  }
+  },
+  stickers: [
+    {
+      id: 'stk-crystal',
+      name: 'Cristal Néon',
+      kind: 'builtin',
+      value: 'crystal',
+      anim: 'float',
+      opacity: 0.95,
+      rotation: 0,
+      color: '#33ccff',
+      enabled: true,
+      x: 1350,
+      y: 62,
+      width: 136,
+      height: 136
+    }
+  ]
 };
 
 function deepMerge(target, source) {
@@ -63,7 +105,11 @@ function loadConfig() {
     if (fs.existsSync(CONFIG_PATH)) {
       const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
       const parsed = JSON.parse(raw);
-      return deepMerge(DEFAULT_CONFIG, parsed);
+      const merged = deepMerge(DEFAULT_CONFIG, parsed);
+      if (Array.isArray(parsed.stickers)) merged.stickers = parsed.stickers;
+      if (Array.isArray(parsed.stocks)) merged.stocks = parsed.stocks;
+      if (Array.isArray(parsed.notes)) merged.notes = parsed.notes;
+      return merged;
     }
   } catch (err) {
     console.error('[config] Failed to read config, using defaults:', err.message);
@@ -82,10 +128,18 @@ function saveConfig(config) {
   }
 }
 
+function ensureStickersDir() {
+  fs.mkdirSync(STICKERS_DIR, { recursive: true });
+  return STICKERS_DIR;
+}
+
 module.exports = {
+  CONFIG_DIR,
   CONFIG_PATH,
+  STICKERS_DIR,
   DEFAULT_CONFIG,
   loadConfig,
   saveConfig,
+  ensureStickersDir,
   deepMerge
 };

@@ -21,6 +21,8 @@ Widgets de bureau **cross-platform** inspirés du design **Fedora / GNOME Adwait
 - 📌 **Collés strictement au fond d'écran** : les widgets restent derrière toutes vos fenêtres ouvertes (Windows `HWND_BOTTOM` / Linux `desktop`).
 - 👁 **Raccourci d'aperçu global `Alt + W`** : affiche instantanément les widgets par-dessus n'importe quelle page ou application ouverte ; rappuyez sur `Alt + W` pour les renvoyer sur le fond d'écran.
 - 🔒 **Verrouillés par défaut + Mode modification** : impossible de déplacer/redimensionner par accident hors du *Mode modification*.
+- 🎨 **Studio de personnalisation en direct** : 5 styles visuels (*Hyprland Néon*, *Fedora Adwaita*, *Frosted Glass*, *Cyber Terminal*, *Minimaliste*), 4 formes (*Arrondi*, *Galet*, *Carré*, *Biseauté Cyber*), opacité, couleur d'accent et options d'affichage détaillées par widget.
+- ✨ **Créateur de Stickers bureau (fixes ou animés)** : importe tes propres images / **GIF animés / WebP / PNG / SVG**, crée des stickers texte/emoji ou choisis parmi les stickers vectoriels animés intégrés (*Cristal Néon*, *Chat Cyber*, *Planète Saturne*, *Vinyle Lo-Fi*, *Emblème Hypr*, *Sakura*, *Fantôme Pixel*) avec 6 animations (`Fixe`, `Lévitation`, `Pulsation`, `Rotation`, `Balancement`, `Halo néon`).
 
 ## Lancer en local
 
