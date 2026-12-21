@@ -23,6 +23,7 @@ const windows = new Map();        // widgetName -> BrowserWindow
 const stickerWindows = new Map(); // stickerId  -> BrowserWindow
 
 const PEEK_SHORTCUT = 'Alt+W';
+const STUDIO_SHORTCUT = 'Alt+S';
 
 const WIDGET_META = {
   clock:  { title: 'Horloge & Météo', minW: 260, minH: 150 },
@@ -300,11 +301,13 @@ function bringStudioToFront() {
   }, 220);
 }
 
-function openStudioWindow(tab = 'style') {
+function openStudioWindow(tab = 'stickers') {
+  // Always recreate cleanly on the CURRENT virtual desktop so it never gets stuck on another desktop
   if (studioWin && !studioWin.isDestroyed()) {
-    studioWin.webContents.send('config-updated', getClientState());
-    bringStudioToFront();
-    return;
+    try {
+      studioWin.destroy();
+    } catch {}
+    studioWin = null;
   }
 
   const display = screen.getPrimaryDisplay().workArea;
@@ -375,9 +378,11 @@ function applyZOrder() {
     }
   }
   if (!peekMode && config.locked) {
-    sendWindowsToDesktopBottom();
-    setTimeout(() => sendWindowsToDesktopBottom(), 120);
-    setTimeout(() => sendWindowsToDesktopBottom(), 350);
+    // Re-apply full WS_EX_TOOLWINDOW + ~WS_EX_APPWINDOW + ~WS_EX_TOPMOST + HWND_BOTTOM
+    // so editing/locking widgets or stickers never leaves entries in the dock/taskbar/Alt+Tab
+    pinWindowsToDesktop();
+    setTimeout(() => pinWindowsToDesktop(), 150);
+    setTimeout(() => pinWindowsToDesktop(), 400);
   }
 }
 
@@ -436,8 +441,8 @@ function syncWindows() {
     }
   }
 
-  applyZOrder();
   broadcastConfig();
+  applyZOrder();
   rebuildTrayMenu();
 }
 
@@ -445,8 +450,8 @@ function setEditMode(enabled) {
   config.locked = !enabled;
   if (enabled) peekMode = false;
   saveConfig(config);
-  applyZOrder();
   broadcastConfig();
+  applyZOrder();
   rebuildTrayMenu();
 }
 
@@ -488,12 +493,12 @@ function rebuildTrayMenu() {
     { label: 'Hypr / Adwaita Widgets', enabled: false },
     { type: 'separator' },
     {
-      label: '🎨 Studio : Styles, Formes & Stickers…',
-      click: () => openStudioWindow('style')
+      label: `✨ Ouvrir Studio & Stickers… (${STUDIO_SHORTCUT})`,
+      click: () => openStudioWindow('stickers')
     },
     {
-      label: '✨ Créer / Gérer mes Stickers…',
-      click: () => openStudioWindow('stickers')
+      label: '🎨 Styles & Formes des widgets…',
+      click: () => openStudioWindow('style')
     },
     { type: 'separator' },
     {
@@ -719,6 +724,10 @@ app.whenReady().then(() => {
 
   globalShortcut.register(PEEK_SHORTCUT, () => {
     togglePeekMode();
+  });
+
+  globalShortcut.register(STUDIO_SHORTCUT, () => {
+    openStudioWindow('stickers');
   });
 
   tray = new Tray(createTrayIcon());
