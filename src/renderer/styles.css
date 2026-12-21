@@ -132,6 +132,46 @@ body.editing .widget-frame {
   background: var(--frame-edit-gradient);
 }
 
+body.peeking .widget-frame {
+  padding: 2px;
+  background: linear-gradient(135deg, #33ccff, #89b4fa 50%, #00ff99);
+}
+
+.peek-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -5px -5px 8px -5px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: rgba(51, 204, 255, 0.16);
+  border: 1px solid rgba(51, 204, 255, 0.45);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #33ccff;
+}
+
+body.peeking:not(.editing) .peek-banner {
+  display: flex;
+}
+
+.peek-close-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.peek-close-btn:hover {
+  background: rgba(243, 139, 168, 0.35);
+}
+
 .widget-card {
   width: 100%;
   height: 100%;

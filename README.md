@@ -17,7 +17,10 @@ Widgets de bureau **cross-platform** inspirés du design **Fedora / GNOME Adwait
 - 🕐 **Horloge & Météo** : horloge numérique + date en français + météo en direct via Open-Meteo (ville modifiable en 1 clic, sans clé API).
 - 🖥️ **Monitoring Système** : détection automatique de l'OS (Windows 11, Fedora, Ubuntu, macOS…), charge CPU, mémoire RAM et Uptime en pur Node.js.
 - 📝 **Notes & To-Do rapide** : tâches et mémos sauvegardés automatiquement en local.
-- 🎮 **Icône barre système + Mode Jeu** : active/masque chaque widget individuellement, verrouille les positions, change le thème (Adwaita Dark / Light), ou met tous les widgets en pause en 1 clic avant une partie (ex. Valorant).
+- 🎮 **Icône barre système + Mode Jeu** : active/masque chaque widget individuellement, change le thème (Hyprland Dark / Light), ou met tous les widgets en pause en 1 clic avant une partie (ex. Valorant).
+- 📌 **Collés strictement au fond d'écran** : les widgets restent derrière toutes vos fenêtres ouvertes (Windows `HWND_BOTTOM` / Linux `desktop`).
+- 👁 **Raccourci d'aperçu global `Alt + W`** : affiche instantanément les widgets par-dessus n'importe quelle page ou application ouverte ; rappuyez sur `Alt + W` pour les renvoyer sur le fond d'écran.
+- 🔒 **Verrouillés par défaut + Mode modification** : impossible de déplacer/redimensionner par accident hors du *Mode modification*.
 
 ## Lancer en local
 

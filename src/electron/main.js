@@ -1,7 +1,8 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen } = require('electron');
+const { spawn } = require('child_process');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut } = require('electron');
 const { loadConfig, saveConfig, DEFAULT_CONFIG, deepMerge } = require('../shared/config');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
@@ -13,8 +14,12 @@ if (!gotLock) {
 }
 
 let config = loadConfig();
+let peekMode = false;
 let tray = null;
+let pinHelper = null;
 const windows = new Map();
+
+const PEEK_SHORTCUT = 'Alt+W';
 
 const WIDGET_META = {
   clock:  { title: 'Horloge & Météo', minW: 270, minH: 190 },
@@ -22,6 +27,57 @@ const WIDGET_META = {
   system: { title: 'Monitoring PC',   minW: 260, minH: 185 },
   notes:  { title: 'Notes & To-Do',   minW: 260, minH: 220 }
 };
+
+function startPinHelper() {
+  if (process.platform !== 'win32' || pinHelper) return;
+  const scriptPath = path.join(__dirname, 'win-desktop-pin.ps1');
+  if (!fs.existsSync(scriptPath)) return;
+  pinHelper = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+    { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }
+  );
+  pinHelper.on('exit', () => {
+    pinHelper = null;
+  });
+}
+
+function getNativeHwndInt(win) {
+  try {
+    const buf = win.getNativeWindowHandle();
+    if (!buf || buf.length < 4) return null;
+    if (buf.length >= 8) return buf.readBigUInt64LE(0).toString();
+    return buf.readUInt32LE(0).toString();
+  } catch {
+    return null;
+  }
+}
+
+function sendWindowsToDesktopBottom(targetWindows = null) {
+  if (peekMode || !config.locked) return;
+  const list = targetWindows || [...windows.values()];
+
+  if (process.platform === 'win32') {
+    if (!pinHelper) startPinHelper();
+    const ids = list
+      .filter((w) => w && !w.isDestroyed())
+      .map((w) => getNativeHwndInt(w))
+      .filter(Boolean);
+    if (ids.length && pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
+      try {
+        pinHelper.stdin.write(`bottom ${ids.join(',')}\n`);
+      } catch {
+        // ignore pipe write errors during shutdown
+      }
+    }
+  } else {
+    for (const w of list) {
+      if (w && !w.isDestroyed()) {
+        w.setAlwaysOnTop(false);
+      }
+    }
+  }
+}
 
 function createTrayIcon() {
   const pngPath = path.join(__dirname, '..', 'renderer', 'assets', 'icon.png');
@@ -43,6 +99,7 @@ function createWidgetWindow(name) {
     const existing = windows.get(name);
     if (!existing.isDestroyed()) {
       existing.showInactive();
+      if (!peekMode && config.locked) sendWindowsToDesktopBottom([existing]);
       return existing;
     }
   }
@@ -51,7 +108,7 @@ function createWidgetWindow(name) {
   const meta = WIDGET_META[name];
   const bounds = clampBounds(wCfg);
 
-  const win = new BrowserWindow({
+  const winOptions = {
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
@@ -77,7 +134,14 @@ function createWidgetWindow(name) {
       nodeIntegration: false,
       sandbox: true
     }
-  });
+  };
+
+  // On Linux X11/Wayland, type 'desktop' pins behind normal windows unless peeking
+  if (process.platform === 'linux') {
+    winOptions.type = 'desktop';
+  }
+
+  const win = new BrowserWindow(winOptions);
 
   if (process.platform === 'darwin' || process.platform === 'linux') {
     try {
@@ -93,6 +157,26 @@ function createWidgetWindow(name) {
   win.once('ready-to-show', () => {
     if (!config.gameMode && config.widgets[name]?.enabled) {
       win.showInactive();
+      if (peekMode) {
+        win.setAlwaysOnTop(true, 'screen-saver');
+        win.moveTop();
+      } else if (config.locked) {
+        sendWindowsToDesktopBottom([win]);
+        setTimeout(() => sendWindowsToDesktopBottom([win]), 120);
+      }
+    }
+  });
+
+  // Keep widget strictly behind all application windows when not peeking / editing
+  win.on('focus', () => {
+    if (!peekMode && config.locked) {
+      sendWindowsToDesktopBottom([win]);
+    }
+  });
+
+  win.on('show', () => {
+    if (!peekMode && config.locked) {
+      sendWindowsToDesktopBottom([win]);
     }
   });
 
@@ -124,14 +208,48 @@ function createWidgetWindow(name) {
   return win;
 }
 
+function getClientState() {
+  return { ...config, peekMode, peekShortcut: PEEK_SHORTCUT };
+}
+
 function broadcastConfig() {
+  const payload = getClientState();
   for (const win of windows.values()) {
     if (!win.isDestroyed()) {
       win.setMovable(!config.locked);
       win.setResizable(!config.locked);
-      win.webContents.send('config-updated', config);
+      win.webContents.send('config-updated', payload);
     }
   }
+}
+
+function applyZOrder() {
+  for (const win of windows.values()) {
+    if (win.isDestroyed() || !win.isVisible()) continue;
+    if (peekMode || !config.locked) {
+      win.setAlwaysOnTop(true, peekMode ? 'screen-saver' : 'floating');
+      win.showInactive();
+      win.moveTop();
+    } else {
+      win.setAlwaysOnTop(false);
+    }
+  }
+  if (!peekMode && config.locked) {
+    sendWindowsToDesktopBottom();
+    setTimeout(() => sendWindowsToDesktopBottom(), 80);
+  }
+}
+
+function setPeekMode(enabled) {
+  if (config.gameMode) return;
+  peekMode = Boolean(enabled);
+  applyZOrder();
+  broadcastConfig();
+  rebuildTrayMenu();
+}
+
+function togglePeekMode() {
+  setPeekMode(!peekMode);
 }
 
 function syncWindows() {
@@ -152,23 +270,18 @@ function syncWindows() {
       }
     }
   }
+  applyZOrder();
   broadcastConfig();
   rebuildTrayMenu();
 }
 
 function setEditMode(enabled) {
   config.locked = !enabled;
+  if (enabled) peekMode = false;
   saveConfig(config);
+  applyZOrder();
   broadcastConfig();
   rebuildTrayMenu();
-  // Bring widgets gently forward when entering edit mode so user can immediately reposition them
-  if (enabled && !config.gameMode) {
-    for (const win of windows.values()) {
-      if (!win.isDestroyed() && win.isVisible()) {
-        win.showInactive();
-      }
-    }
-  }
 }
 
 function resetPositions() {
@@ -187,6 +300,7 @@ function resetPositions() {
     }
   }
   saveConfig(config);
+  applyZOrder();
   broadcastConfig();
 }
 
@@ -208,6 +322,12 @@ function rebuildTrayMenu() {
     { label: 'Hypr / Adwaita Widgets', enabled: false },
     { type: 'separator' },
     {
+      label: peekMode ? `👁 Quitter l'aperçu (${PEEK_SHORTCUT})` : `👁 Voir à travers les fenêtres (${PEEK_SHORTCUT})`,
+      type: 'checkbox',
+      checked: peekMode,
+      click: () => togglePeekMode()
+    },
+    {
       label: isEditing ? '✓ Terminer le mode modification (Verrouiller)' : '✎ Mode modification (Déplacer / Redimensionner)',
       type: 'checkbox',
       checked: isEditing,
@@ -226,6 +346,7 @@ function rebuildTrayMenu() {
       checked: Boolean(config.gameMode),
       click: () => {
         config.gameMode = !config.gameMode;
+        if (config.gameMode) peekMode = false;
         saveConfig(config);
         syncWindows();
       }
@@ -249,15 +370,17 @@ function rebuildTrayMenu() {
   tray.setToolTip(
     config.gameMode
       ? 'Adwaita Widgets — Mode Jeu (Pause)'
+      : peekMode
+      ? `Adwaita Widgets — Aperçu (${PEEK_SHORTCUT})`
       : isEditing
-      ? 'Adwaita Widgets — Mode modification actif'
-      : 'Adwaita Widgets (Verrouillés)'
+      ? 'Adwaita Widgets — Mode modification'
+      : `Adwaita Widgets (Collés au bureau · ${PEEK_SHORTCUT} pour aperçu)`
   );
   tray.setContextMenu(menu);
 }
 
 // IPC Handlers
-ipcMain.handle('get-config', () => config);
+ipcMain.handle('get-config', () => getClientState());
 
 ipcMain.handle('update-config', (_event, patch) => {
   config = deepMerge(config, patch);
@@ -265,12 +388,17 @@ ipcMain.handle('update-config', (_event, patch) => {
   if (Array.isArray(patch.notes)) config.notes = patch.notes;
   saveConfig(config);
   syncWindows();
-  return config;
+  return getClientState();
 });
 
 ipcMain.handle('toggle-edit-mode', () => {
   setEditMode(config.locked);
-  return config;
+  return getClientState();
+});
+
+ipcMain.handle('toggle-peek-mode', () => {
+  togglePeekMode();
+  return getClientState();
 });
 
 ipcMain.handle('get-stocks', async (_event, { symbols, force } = {}) => {
@@ -301,7 +429,6 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-transparent-visuals');
 }
 
-// External trigger file allows the Hyprland Clock Hub (or hotkeys/scripts) to toggle Edit Mode
 const editTriggerPath = path.join(os.tmpdir(), 'adwaita-widgets-edit.trigger');
 function startExternalTriggerWatcher() {
   try {
@@ -314,13 +441,24 @@ function startExternalTriggerWatcher() {
         setEditMode(config.locked);
       }
     } catch {}
-  }, 300);
+    // Safety net on Windows: periodically ensure locked non-peeking widgets stay strictly behind all apps
+    if (process.platform === 'win32' && !peekMode && config.locked && !config.gameMode) {
+      sendWindowsToDesktopBottom();
+    }
+  }, 500);
 }
 
 app.whenReady().then(() => {
   if (process.platform === 'darwin' && app.dock) {
     app.dock.hide();
   }
+
+  startPinHelper();
+
+  // Global cross-platform shortcut (Alt+W) to peek widgets over all open windows
+  globalShortcut.register(PEEK_SHORTCUT, () => {
+    togglePeekMode();
+  });
 
   tray = new Tray(createTrayIcon());
   tray.on('click', () => {
@@ -333,6 +471,15 @@ app.whenReady().then(() => {
   setTimeout(() => {
     syncWindows();
   }, startDelay);
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  if (pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
+    try {
+      pinHelper.stdin.write('exit\n');
+    } catch {}
+  }
 });
 
 app.on('window-all-closed', (e) => {

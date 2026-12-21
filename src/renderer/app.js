@@ -10,6 +10,7 @@ const api = window.widgetAPI || {
       body: JSON.stringify(patch)
     })).json(),
   toggleEditMode: async () => api.getConfig(),
+  togglePeekMode: async () => api.getConfig(),
   getStocks: async (symbols, force = false) => {
     const q = new URLSearchParams();
     if (symbols?.length) q.set('symbols', symbols.join(','));
@@ -38,6 +39,7 @@ function applyGlobalTheme(cfg) {
   document.documentElement.setAttribute('data-theme', cfg.theme === 'light' ? 'light' : 'dark');
   document.body.classList.toggle('locked', locked);
   document.body.classList.toggle('editing', !locked);
+  document.body.classList.toggle('peeking', Boolean(cfg.peekMode));
 }
 
 function escapeHtml(str) {
@@ -132,6 +134,10 @@ function editBannerHtml() {
   return `<div class="edit-banner">
     <span>⇄ GLISSER POUR DÉPLACER</span>
     <button class="edit-done-btn" data-action="finish-edit">✓ Verrouiller</button>
+  </div>
+  <div class="peek-banner">
+    <span>👁 APERÇU · Alt+W</span>
+    <button class="peek-close-btn" data-action="close-peek">Masquer</button>
   </div>`;
 }
 
@@ -139,6 +145,8 @@ function bindCommonEditActions(container) {
   container.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="finish-edit"]')) {
       api.toggleEditMode();
+    } else if (e.target.closest('[data-action="close-peek"]')) {
+      api.togglePeekMode();
     }
   });
 }
