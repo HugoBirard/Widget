@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   toggleEditMode: () => ipcRenderer.invoke('toggle-edit-mode'),
   togglePeekMode: () => ipcRenderer.invoke('toggle-peek-mode'),
   resetPositions: () => ipcRenderer.invoke('reset-positions'),
+  resizeSelf: (width, height) => ipcRenderer.invoke('resize-self', { width, height }),
   openStudio: (tab = 'style') => ipcRenderer.invoke('open-studio', tab),
   pickStickerImage: () => ipcRenderer.invoke('pick-sticker-image'),
   addSticker: (sticker) => ipcRenderer.invoke('add-sticker', sticker),

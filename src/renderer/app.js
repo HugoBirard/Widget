@@ -12,6 +12,7 @@ const api = window.widgetAPI || {
   toggleEditMode: async () => api.getConfig(),
   togglePeekMode: async () => api.getConfig(),
   resetPositions: async () => api.getConfig(),
+  resizeSelf: async () => false,
   openStudio: async () => { window.location.search = '?studio=1'; },
   pickStickerImage: async () => null,
   addSticker: async (sticker) =>
@@ -69,6 +70,9 @@ function applyGlobalTheme(cfg) {
   document.body.classList.toggle('locked', locked);
   document.body.classList.toggle('editing', !locked);
   document.body.classList.toggle('peeking', Boolean(cfg.peekMode));
+  if (locked && document.activeElement && document.activeElement !== document.body) {
+    try { document.activeElement.blur(); } catch {}
+  }
 }
 
 function escapeHtml(str) {
@@ -161,13 +165,14 @@ const ICONS = {
 function editBannerHtml() {
   if (api.mode !== 'electron') return '';
   return `<div class="edit-banner">
-    <span>⇄ GLISSER · REDIMENSIONNER</span>
+    <span>⇄ GLISSER · COIN BAS DROIT POUR TAILLE</span>
     <button class="edit-done-btn" data-action="finish-edit">✓ Verrouiller</button>
   </div>
   <div class="peek-banner">
     <span>👁 APERÇU · Alt+W</span>
     <button class="peek-close-btn" data-action="close-peek">Masquer</button>
-  </div>`;
+  </div>
+  <div class="resize-grip" data-role="resize-grip" title="Redimensionner"></div>`;
 }
 
 function bindCommonEditActions(container) {
@@ -177,6 +182,27 @@ function bindCommonEditActions(container) {
     } else if (e.target.closest('[data-action="close-peek"]')) {
       api.togglePeekMode();
     }
+  });
+
+  // Smooth custom resize via bottom-right grip (zero OS thickFrame border lines!)
+  container.addEventListener('mousedown', (e) => {
+    const grip = e.target.closest('[data-role="resize-grip"]');
+    if (!grip || state.locked) return;
+    e.preventDefault();
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const startW = window.outerWidth;
+    const startH = window.outerHeight;
+
+    const onMove = (mv) => {
+      api.resizeSelf(startW + (mv.screenX - startX), startH + (mv.screenY - startY));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
   });
 }
 
@@ -597,17 +623,17 @@ function mountSingleSticker(container, stickerId) {
           <button class="peek-close-btn" data-action="del-sticker" title="Supprimer">×</button>
         </div>
         ${window.renderStickerVisual(stk)}
+        <div class="resize-grip" data-role="resize-grip" title="Redimensionner"></div>
       </div>
     `;
   };
 
   renderSticker();
   liveUpdaters.push(renderSticker);
+  bindCommonEditActions(container);
 
   container.addEventListener('click', (e) => {
-    if (e.target.closest('[data-action="finish-edit"]')) {
-      api.toggleEditMode();
-    } else if (e.target.closest('[data-action="del-sticker"]')) {
+    if (e.target.closest('[data-action="del-sticker"]')) {
       api.deleteSticker(stickerId);
     }
   });

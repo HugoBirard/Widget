@@ -19,6 +19,9 @@ let peekMode = false;
 let tray = null;
 let pinHelper = null;
 let studioWin = null;
+let isRefreshingSurface = false;
+let surfaceRefreshTimer = null;
+let surfaceRefreshFollowup = null;
 const windows = new Map();        // widgetName -> BrowserWindow
 const stickerWindows = new Map(); // stickerId  -> BrowserWindow
 
@@ -99,6 +102,42 @@ function sendWindowsToDesktopBottom(targetWindows = null) {
   }
 }
 
+// Workaround for Windows 11 + Electron transparent frameless WM_NCACTIVATE bug:
+// When a transparent frameless window loses focus / deactivates on Windows 11,
+// Windows DWM can paint a fallback white classic titlebar over the top edge.
+// A synchronous 1px setBounds nudge forces Chromium/DWM to re-composite the clean transparent surface.
+function refreshTransparentSurfaces() {
+  if (process.platform !== 'win32') return;
+  isRefreshingSurface = true;
+  try {
+    for (const win of getAllDesktopWindows()) {
+      if (!win || win.isDestroyed() || !win.isVisible()) continue;
+      const b = win.getBounds();
+      win.setBounds({ x: b.x, y: b.y, width: b.width + 1, height: b.height });
+      win.setBounds(b);
+    }
+  } catch {
+    // ignore during shutdown
+  } finally {
+    isRefreshingSurface = false;
+  }
+  if (!peekMode && config.locked) {
+    sendWindowsToDesktopBottom();
+  }
+}
+
+function scheduleSurfaceRefresh() {
+  if (process.platform !== 'win32') return;
+  clearTimeout(surfaceRefreshTimer);
+  clearTimeout(surfaceRefreshFollowup);
+  surfaceRefreshTimer = setTimeout(() => {
+    refreshTransparentSurfaces();
+  }, 16);
+  surfaceRefreshFollowup = setTimeout(() => {
+    refreshTransparentSurfaces();
+  }, 90);
+}
+
 function createTrayIcon() {
   const pngPath = path.join(__dirname, '..', 'renderer', 'assets', 'icon.png');
   const img = nativeImage.createFromPath(pngPath);
@@ -145,7 +184,8 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: false,
-    resizable: !config.locked,
+    thickFrame: false,
+    resizable: false,
     movable: !config.locked,
     minimizable: false,
     maximizable: false,
@@ -195,7 +235,12 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
   win.on('focus', () => {
     if (!peekMode && config.locked) {
       sendWindowsToDesktopBottom([win]);
+      scheduleSurfaceRefresh();
     }
+  });
+
+  win.on('blur', () => {
+    scheduleSurfaceRefresh();
   });
 
   win.on('show', () => {
@@ -204,9 +249,29 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
     }
   });
 
+  if (process.platform === 'win32' && typeof win.hookWindowMessage === 'function') {
+    try {
+      // WM_NCACTIVATE (0x0086) & WM_ACTIVATEAPP (0x001C): wipe Windows 11 fallback caption bar on deactivation
+      win.hookWindowMessage(0x0086, (wParam) => {
+        const activating = wParam && wParam.length >= 4 && wParam.readUInt32LE(0) !== 0;
+        if (!activating || config.locked) {
+          scheduleSurfaceRefresh();
+        }
+      });
+      win.hookWindowMessage(0x001C, (wParam) => {
+        const activating = wParam && wParam.length >= 4 && wParam.readUInt32LE(0) !== 0;
+        if (!activating || config.locked) {
+          scheduleSurfaceRefresh();
+        }
+      });
+    } catch {
+      // ignore if unsupported
+    }
+  }
+
   let saveTimer = null;
   const scheduleBoundsSave = () => {
-    if (win.isDestroyed() || config.locked) return;
+    if (isRefreshingSurface || win.isDestroyed() || config.locked) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       if (win.isDestroyed()) return;
@@ -348,7 +413,6 @@ function broadcastConfig() {
   for (const win of windows.values()) {
     if (!win.isDestroyed()) {
       win.setMovable(!config.locked);
-      win.setResizable(!config.locked);
       win.webContents.send('config-updated', payload);
     }
   }
@@ -357,7 +421,6 @@ function broadcastConfig() {
       // Strictly click-through unless in Edit Mode (same personalization mode as widgets)
       win.setIgnoreMouseEvents(Boolean(config.locked));
       win.setMovable(!config.locked);
-      win.setResizable(!config.locked);
       win.webContents.send('config-updated', payload);
     }
   }
@@ -381,8 +444,14 @@ function applyZOrder() {
     // Re-apply full WS_EX_TOOLWINDOW + ~WS_EX_APPWINDOW + ~WS_EX_TOPMOST + HWND_BOTTOM
     // so editing/locking widgets or stickers never leaves entries in the dock/taskbar/Alt+Tab
     pinWindowsToDesktop();
-    setTimeout(() => pinWindowsToDesktop(), 150);
+    scheduleSurfaceRefresh();
+    setTimeout(() => {
+      pinWindowsToDesktop();
+      refreshTransparentSurfaces();
+    }, 150);
     setTimeout(() => pinWindowsToDesktop(), 400);
+  } else {
+    scheduleSurfaceRefresh();
   }
 }
 
@@ -587,6 +656,51 @@ ipcMain.handle('reset-positions', () => {
   return getClientState();
 });
 
+const resizeSaveTimers = new Map();
+
+ipcMain.handle('resize-self', (event, { width, height }) => {
+  if (config.locked) return false;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const cur = win.getBounds();
+  const minSize = win.getMinimumSize();
+  const nextBounds = clampBounds(
+    { x: cur.x, y: cur.y, width: Math.round(width), height: Math.round(height) },
+    minSize[0] || 70,
+    minSize[1] || 70
+  );
+  win.setBounds(nextBounds);
+
+  // Persist resized bounds explicitly (on Windows, setBounds with resizable:false may not emit 'resized')
+  const winId = win.id;
+  clearTimeout(resizeSaveTimers.get(winId));
+  resizeSaveTimers.set(
+    winId,
+    setTimeout(() => {
+      resizeSaveTimers.delete(winId);
+      if (win.isDestroyed()) return;
+      const b = win.getBounds();
+      for (const [name, w] of windows.entries()) {
+        if (w === win && config.widgets[name]) {
+          config.widgets[name] = { ...config.widgets[name], x: b.x, y: b.y, width: b.width, height: b.height };
+          saveConfig(config);
+          return;
+        }
+      }
+      for (const [id, w] of stickerWindows.entries()) {
+        if (w === win) {
+          config.stickers = (config.stickers || []).map((s) =>
+            s.id === id ? { ...s, x: b.x, y: b.y, width: b.width, height: b.height } : s
+          );
+          saveConfig(config);
+          return;
+        }
+      }
+    }, 250)
+  );
+  return true;
+});
+
 ipcMain.handle('open-studio', (_event, tab = 'style') => {
   openStudioWindow(tab);
   return true;
@@ -736,6 +850,10 @@ app.whenReady().then(() => {
   });
 
   startExternalTriggerWatcher();
+
+  app.on('browser-window-blur', () => {
+    scheduleSurfaceRefresh();
+  });
 
   const startDelay = process.platform === 'linux' ? 300 : 0;
   setTimeout(() => {

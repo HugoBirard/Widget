@@ -105,6 +105,11 @@ html[data-shape="cut"] .widget-card {
   margin: 0;
   padding: 0;
   user-select: none;
+  outline: none !important;
+}
+
+*:focus, *:focus-visible {
+  outline: none !important;
 }
 
 html, body {
@@ -240,6 +245,31 @@ body.peeking:not(.editing) .peek-banner { display: flex; }
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
+
+/* Custom Edit-Mode-only resize grip (avoids Windows 11 DWM WS_THICKFRAME border artifacts!) */
+.resize-grip {
+  display: none;
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 20;
+  -webkit-app-region: no-drag;
+}
+.resize-grip::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid #33ccff;
+  border-bottom: 2px solid #33ccff;
+  border-bottom-right-radius: 3px;
+}
+body.editing .resize-grip { display: block; }
 
 .peek-close-btn {
   border: none;
