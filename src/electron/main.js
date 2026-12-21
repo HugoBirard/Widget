@@ -53,23 +53,35 @@ function getNativeHwndInt(win) {
   }
 }
 
+function writePinCommand(cmd, targetWindows = null) {
+  if (process.platform !== 'win32') return;
+  const list = targetWindows || [...windows.values()];
+  if (!pinHelper) startPinHelper();
+  const ids = list
+    .filter((w) => w && !w.isDestroyed())
+    .map((w) => getNativeHwndInt(w))
+    .filter(Boolean);
+  if (ids.length && pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
+    try {
+      pinHelper.stdin.write(`${cmd} ${ids.join(',')}\n`);
+    } catch {
+      // ignore pipe write errors during shutdown
+    }
+  }
+}
+
+function pinWindowsToDesktop(targetWindows = null) {
+  if (process.platform === 'win32') {
+    writePinCommand('pin', targetWindows);
+  }
+}
+
 function sendWindowsToDesktopBottom(targetWindows = null) {
   if (peekMode || !config.locked) return;
   const list = targetWindows || [...windows.values()];
 
   if (process.platform === 'win32') {
-    if (!pinHelper) startPinHelper();
-    const ids = list
-      .filter((w) => w && !w.isDestroyed())
-      .map((w) => getNativeHwndInt(w))
-      .filter(Boolean);
-    if (ids.length && pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
-      try {
-        pinHelper.stdin.write(`bottom ${ids.join(',')}\n`);
-      } catch {
-        // ignore pipe write errors during shutdown
-      }
-    }
+    writePinCommand('bottom', list);
   } else {
     for (const w of list) {
       if (w && !w.isDestroyed()) {
@@ -157,11 +169,11 @@ function createWidgetWindow(name) {
   win.once('ready-to-show', () => {
     if (!config.gameMode && config.widgets[name]?.enabled) {
       win.showInactive();
+      pinWindowsToDesktop([win]);
       if (peekMode) {
         win.setAlwaysOnTop(true, 'screen-saver');
         win.moveTop();
       } else if (config.locked) {
-        sendWindowsToDesktopBottom([win]);
         setTimeout(() => sendWindowsToDesktopBottom([win]), 120);
       }
     }
@@ -441,11 +453,7 @@ function startExternalTriggerWatcher() {
         setEditMode(config.locked);
       }
     } catch {}
-    // Safety net on Windows: periodically ensure locked non-peeking widgets stay strictly behind all apps
-    if (process.platform === 'win32' && !peekMode && config.locked && !config.gameMode) {
-      sendWindowsToDesktopBottom();
-    }
-  }, 500);
+  }, 400);
 }
 
 app.whenReady().then(() => {

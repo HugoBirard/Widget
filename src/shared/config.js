@@ -31,8 +31,8 @@ const DEFAULT_CONFIG = {
   ],
   widgets: {
     clock:  { enabled: true,  x: 22,   y: 44,  width: 332, height: 214 },
-    system: { enabled: true,  x: 22,   y: 268, width: 332, height: 204 },
-    stocks: { enabled: true,  x: 22,   y: 482, width: 332, height: 422 },
+    system: { enabled: true,  x: 22,   y: 266, width: 332, height: 220 },
+    stocks: { enabled: true,  x: 22,   y: 494, width: 332, height: 422 },
     notes:  { enabled: false, x: 1180, y: 44,  width: 332, height: 290 }
   }
 };
