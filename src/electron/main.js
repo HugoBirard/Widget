@@ -392,15 +392,15 @@ function openStudioWindow(tab = 'stickers') {
   }
 
   const display = screen.getPrimaryDisplay().workArea;
-  const width = 880;
-  const height = 650;
+  const width = 960;
+  const height = 700;
   studioWin = new BrowserWindow({
     x: Math.round(display.x + (display.width - width) / 2),
     y: Math.round(display.y + (display.height - height) / 2),
     width,
     height,
-    minWidth: 740,
-    minHeight: 540,
+    minWidth: 780,
+    minHeight: 580,
     show: false,
     title: 'Studio — Personnalisation & Stickers',
     backgroundColor: '#11111b',
@@ -858,11 +858,16 @@ ipcMain.handle('add-sticker', (_event, sticker) => {
     id: `stk-${Date.now()}`,
     name: sticker.name || 'Sticker',
     kind: sticker.kind || 'builtin',
-    value: sticker.value || 'crystal',
-    anim: sticker.anim || 'float',
+    value: sticker.value || 'jinx-cloud',
+    anim: sticker.anim || 'bob',
+    finish: sticker.finish || 'vinyl-white',
     opacity: sticker.opacity ?? 0.95,
     rotation: Number(sticker.rotation || 0),
-    color: sticker.color || '#33ccff',
+    color: sticker.color || '#ff2e97',
+    color2: sticker.color2 || '#33ccff',
+    glow: Number(sticker.glow ?? 30),
+    speed: Number(sticker.speed ?? 1),
+    flipX: Boolean(sticker.flipX),
     enabled: true,
     x: Math.round(display.x + display.width - size - 48 - (count % 4) * 32),
     y: Math.round(display.y + 64 + (count % 4) * 36),

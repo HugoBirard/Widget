@@ -1,4 +1,4 @@
-// Pro Master-Detail Studio Customizer (Styles, Shapes, Display Options, & Sticker Studio)
+// Pro Master-Detail Studio Customizer (Styles, Palettes, Display Options, & Sticker Studio)
 window.mountStudioApp = function (root, api, initialState, initialTab = 'style') {
   document.title = 'Widget Studio — Personnalisation & Stickers';
   let state = initialState;
@@ -8,14 +8,20 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   let stickerView = (state.stickers && state.stickers.length) ? 'inspect' : 'create'; // 'inspect' | 'create'
   let selectedStickerId = state.stickers?.[0]?.id || null;
   let creatorMode = 'builtin'; // 'builtin' | 'image' | 'text'
+  let activeCategory = 'Tous';
   let draft = {
     kind: 'builtin',
-    value: 'orbit',
-    name: 'Anneaux Orbitaux',
-    anim: 'spin',
-    color: state.appearance?.accent || '#33ccff',
-    size: 132,
-    opacity: 0.92,
+    value: 'jinx-cloud',
+    name: 'Nuage Jinx',
+    anim: 'bob',
+    finish: 'vinyl-white',
+    color: '#ff2e97',
+    color2: '#33ccff',
+    glow: 30,
+    speed: 1,
+    flipX: false,
+    size: 148,
+    opacity: 0.95,
     rotation: 0,
     srcUrl: ''
   };
@@ -39,14 +45,19 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   ];
 
   const ACCENTS = [
+    { name: 'Rose Jinx',   hex: '#ff2e97' },
     { name: 'Hypr Cyan',   hex: '#33ccff' },
-    { name: 'Fedora Bleu', hex: '#3584e4' },
+    { name: 'Valorant',    hex: '#ff4655' },
+    { name: 'Tokyo Bleu',  hex: '#7aa2f7' },
     { name: 'Lavande',     hex: '#cba6f7' },
     { name: 'Vert Menthe', hex: '#00ff99' },
-    { name: 'Rose Jinx',   hex: '#f38ba8' },
     { name: 'Ambre',       hex: '#f9e2af' },
     { name: 'Blanc Pur',   hex: '#ffffff' }
   ];
+
+  const PALETTES = window.COLOR_PALETTES || [];
+  const CATEGORIES = window.STICKER_CATEGORIES || ['Tous'];
+  const FINISHES = window.STICKER_FINISHES || [];
 
   const esc = (s) =>
     String(s ?? '')
@@ -56,6 +67,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       .replace(/"/g, '&quot;');
 
   const animLabel = (id) => (window.STICKER_ANIMATIONS.find((a) => a.id === id) || { label: 'Fixe' }).label;
+  const finishLabel = (id) => (FINISHES.find((f) => f.id === id) || { label: 'Transparent' }).label;
 
   function getSelectedSticker() {
     return (state.stickers || []).find((s) => s.id === selectedStickerId) || null;
@@ -124,6 +136,22 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     return `
       <h2 class="studio-heading">Style & Forme des widgets</h2>
       <p class="studio-hint">Modifications appliquées en direct sur tous tes widgets.</p>
+
+      <div class="studio-section">
+        <div class="studio-label">Palettes prêtes à l'emploi</div>
+        <div class="palette-grid">
+          ${PALETTES.map(
+            (p) => `
+            <button class="palette-chip ${(app.accent || '').toLowerCase() === p.primary ? 'selected' : ''}" data-apply-palette="${p.id}">
+              <span class="palette-dots">
+                <span class="palette-dot" style="background:${p.primary}"></span>
+                <span class="palette-dot" style="background:${p.secondary}"></span>
+              </span>
+              <span>${p.name}</span>
+            </button>`
+          ).join('')}
+        </div>
+      </div>
 
       <div class="studio-section">
         <div class="studio-label">Style visuel</div>
@@ -255,10 +283,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                     .map(
                       (s) => `
                     <div class="stk-list-card ${stickerView === 'inspect' && selectedStickerId === s.id ? 'active' : ''}" data-select-stk="${esc(s.id)}">
-                      <div class="stk-thumb-box">${window.renderStickerVisual({ ...s, anim: 'none', rotation: 0, opacity: 1 })}</div>
+                      <div class="stk-thumb-box">${window.renderStickerVisual(s, { thumb: true })}</div>
                       <div class="stk-card-meta">
                         <div class="stk-card-name">${esc(s.name || 'Sticker')}</div>
-                        <div class="stk-card-tags">${animLabel(s.anim)} · ${Math.round(s.width || 130)}px</div>
+                        <div class="stk-card-tags">${animLabel(s.anim)} · ${finishLabel(s.finish || 'clean')}</div>
                       </div>
                       <input type="checkbox" class="pro-switch" ${s.enabled !== false ? 'checked' : ''} data-stk-toggle="${esc(s.id)}" title="Afficher / Masquer" />
                     </div>`
@@ -280,15 +308,18 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const previewObj = {
       ...draft,
       kind: creatorMode,
-      value: creatorMode === 'text' ? (draft.value || 'MINIMAL') : draft.value
+      value: creatorMode === 'text' ? (draft.value || 'CYBER // 26') : draft.value
     };
     const canAdd = creatorMode !== 'image' || Boolean(draft.srcUrl);
+    const filtered = activeCategory === 'Tous'
+      ? window.BUILTIN_STICKERS
+      : window.BUILTIN_STICKERS.filter((b) => b.category === activeCategory);
 
     return `
       <div class="stk-detail-head">
         <div class="stk-detail-title">Nouveau sticker</div>
         <div class="seg-group">
-          <button class="seg-chip ${creatorMode === 'builtin' ? 'active' : ''}" data-cmode="builtin">Vectoriels</button>
+          <button class="seg-chip ${creatorMode === 'builtin' ? 'active' : ''}" data-cmode="builtin">Vectoriels (${window.BUILTIN_STICKERS.length})</button>
           <button class="seg-chip ${creatorMode === 'image' ? 'active' : ''}" data-cmode="image">Image / GIF</button>
           <button class="seg-chip ${creatorMode === 'text' ? 'active' : ''}" data-cmode="text">Typo</button>
         </div>
@@ -302,12 +333,17 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       ${
         creatorMode === 'builtin'
           ? `<div class="studio-section">
-              <div class="studio-label">Modèle minimaliste</div>
+              <div class="studio-label">Galerie de stickers par thème</div>
+              <div class="cat-bar">
+                ${CATEGORIES.map(
+                  (cat) => `<button class="cat-pill ${activeCategory === cat ? 'active' : ''}" data-cat="${esc(cat)}">${esc(cat)}</button>`
+                ).join('')}
+              </div>
               <div class="pro-preset-grid">
-                ${window.BUILTIN_STICKERS.map(
+                ${filtered.map(
                   (b) => `
-                  <button class="pro-preset-tile ${draft.value === b.id ? 'selected' : ''}" data-pick-preset="${b.id}" title="${b.name}">
-                    <div class="pro-preset-svg">${b.svg(draft.color)}</div>
+                  <button class="pro-preset-tile ${draft.value === b.id ? 'selected' : ''}" data-pick-preset="${b.id}" title="${b.name} (${b.category})">
+                    <div class="pro-preset-svg">${b.svg(b.defaultColor || draft.color, b.defaultColor2 || draft.color2)}</div>
                     <span>${b.name}</span>
                   </button>`
                 ).join('')}
@@ -322,7 +358,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
               <div class="studio-label">Fichier image ou GIF animé</div>
               <button class="drop-btn" data-act="pick-image">
                 <span class="drop-title">${draft.srcUrl ? `✓ ${esc(draft.name)}` : 'Importer PNG, GIF animé, WebP ou SVG…'}</span>
-                <span class="drop-sub">Les fonds transparents et GIF/WebP animés sont supportés nativement.</span>
+                <span class="drop-sub">Le contour Autocollant Vinyle fonctionne aussi sur tes PNG/GIF détourés !</span>
               </button>
             </div>`
           : ''
@@ -331,11 +367,21 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       ${
         creatorMode === 'text'
           ? `<div class="studio-section">
-              <div class="studio-label">Texte ou symbole</div>
-              <input class="text-input" id="draft-text" type="text" value="${esc(draft.value)}" placeholder="Ex: EPITA // 2026, FOCUS, ★" />
+              <div class="studio-label">Texte, tag ou kanji</div>
+              <input class="text-input" id="draft-text" type="text" value="${esc(draft.value)}" placeholder="Ex: JINX // 26, 電脳, FOCUS, GG" />
             </div>`
           : ''
       }
+
+      <div class="studio-section">
+        <div class="studio-label">Finition & Contour Autocollant</div>
+        <div class="pill-row">
+          ${FINISHES.map(
+            (f) => `<button class="seg-btn ${draft.finish === f.id ? 'selected' : ''}" data-draft-finish="${f.id}">${f.label}</button>`
+          ).join('')}
+          <button class="seg-btn ${draft.flipX ? 'selected' : ''}" data-act="draft-flip" title="Retourner horizontalement">⇄ Miroir</button>
+        </div>
+      </div>
 
       <div class="studio-section">
         <div class="studio-label">Animation</div>
@@ -349,12 +395,22 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       ${
         creatorMode !== 'image'
           ? `<div class="studio-section">
-              <div class="studio-label">Teinte</div>
-              <div class="swatch-row">
-                ${ACCENTS.map(
-                  (c) => `<button class="swatch ${(draft.color || '').toLowerCase() === c.hex ? 'selected' : ''}" style="background:${c.hex}" data-draft-color="${c.hex}"></button>`
+              <div class="studio-label">Palettes & Couleurs</div>
+              <div class="palette-grid">
+                ${PALETTES.map(
+                  (p) => `
+                  <button class="palette-chip ${(draft.color || '').toLowerCase() === p.primary && (draft.color2 || '').toLowerCase() === p.secondary ? 'selected' : ''}" data-draft-palette="${p.id}">
+                    <span class="palette-dots">
+                      <span class="palette-dot" style="background:${p.primary}"></span>
+                      <span class="palette-dot" style="background:${p.secondary}"></span>
+                    </span>
+                    <span>${p.name}</span>
+                  </button>`
                 ).join('')}
-                <input type="color" class="color-picker" value="${esc(draft.color)}" data-act="draft-color-picker" />
+              </div>
+              <div class="dual-color-row">
+                <label class="color-field"><span>Principale</span><input type="color" class="color-picker" value="${esc(draft.color)}" data-act="draft-color-picker" /></label>
+                <label class="color-field"><span>Secondaire</span><input type="color" class="color-picker" value="${esc(draft.color2 || '#33ccff')}" data-act="draft-color2-picker" /></label>
               </div>
             </div>`
           : ''
@@ -362,8 +418,19 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
       <div class="studio-section two-col">
         <div>
+          <div class="slider-head"><span class="studio-label" style="margin:0;">Glow Néon</span><span class="slider-val" id="draft-glow-val">${Math.round(draft.glow)}%</span></div>
+          <input class="studio-range" type="range" min="0" max="100" value="${Math.round(draft.glow)}" data-act="draft-glow" />
+        </div>
+        <div>
+          <div class="slider-head"><span class="studio-label" style="margin:0;">Vitesse anim</span><span class="slider-val" id="draft-spd-val">${Number(draft.speed).toFixed(1)}×</span></div>
+          <input class="studio-range" type="range" min="40" max="250" value="${Math.round(draft.speed * 100)}" data-act="draft-speed" />
+        </div>
+      </div>
+
+      <div class="studio-section two-col">
+        <div>
           <div class="slider-head"><span class="studio-label" style="margin:0;">Taille</span><span class="slider-val" id="draft-sz-val">${draft.size} px</span></div>
-          <input class="studio-range" type="range" min="70" max="320" value="${draft.size}" data-act="draft-size" />
+          <input class="studio-range" type="range" min="70" max="340" value="${draft.size}" data-act="draft-size" />
         </div>
         <div>
           <div class="slider-head"><span class="studio-label" style="margin:0;">Opacité</span><span class="slider-val" id="draft-op-val">${Math.round(draft.opacity * 100)}%</span></div>
@@ -381,6 +448,9 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const size = Math.round(s.width || 132);
     const opPct = Math.round((s.opacity ?? 0.92) * 100);
     const rot = Number(s.rotation || 0);
+    const glow = Math.round(s.glow ?? 0);
+    const spd = Number(s.speed ?? 1);
+    const curFinish = s.finish || 'clean';
 
     return `
       <div class="stk-detail-head">
@@ -390,6 +460,16 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
       <div class="preview-stage" id="insp-preview">
         <div class="preview-inner">${window.renderStickerVisual(s)}</div>
+      </div>
+
+      <div class="studio-section">
+        <div class="studio-label">Finition & Contour Autocollant</div>
+        <div class="pill-row">
+          ${FINISHES.map(
+            (f) => `<button class="seg-btn ${curFinish === f.id ? 'selected' : ''}" data-insp-finish="${f.id}">${f.label}</button>`
+          ).join('')}
+          <button class="seg-btn ${s.flipX ? 'selected' : ''}" data-act="insp-flip" title="Retourner horizontalement">⇄ Miroir</button>
+        </div>
       </div>
 
       <div class="studio-section">
@@ -404,20 +484,41 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       ${
         s.kind !== 'image'
           ? `<div class="studio-section">
-              <div class="studio-label">Teinte</div>
-              <div class="swatch-row">
-                ${ACCENTS.map(
-                  (c) => `<button class="swatch ${(s.color || '').toLowerCase() === c.hex ? 'selected' : ''}" style="background:${c.hex}" data-insp-color="${c.hex}"></button>`
+              <div class="studio-label">Palettes & Couleurs</div>
+              <div class="palette-grid">
+                ${PALETTES.map(
+                  (p) => `
+                  <button class="palette-chip ${(s.color || '').toLowerCase() === p.primary && (s.color2 || '').toLowerCase() === p.secondary ? 'selected' : ''}" data-insp-palette="${p.id}">
+                    <span class="palette-dots">
+                      <span class="palette-dot" style="background:${p.primary}"></span>
+                      <span class="palette-dot" style="background:${p.secondary}"></span>
+                    </span>
+                    <span>${p.name}</span>
+                  </button>`
                 ).join('')}
-                <input type="color" class="color-picker" value="${esc(s.color || '#33ccff')}" data-act="insp-color-picker" />
+              </div>
+              <div class="dual-color-row">
+                <label class="color-field"><span>Principale</span><input type="color" class="color-picker" value="${esc(s.color || '#33ccff')}" data-act="insp-color-picker" /></label>
+                <label class="color-field"><span>Secondaire</span><input type="color" class="color-picker" value="${esc(s.color2 || '#ffffff')}" data-act="insp-color2-picker" /></label>
               </div>
             </div>`
           : ''
       }
 
+      <div class="studio-section two-col">
+        <div>
+          <div class="slider-head"><span class="studio-label" style="margin:0;">Glow Néon</span><span class="slider-val" id="insp-glow-val">${glow}%</span></div>
+          <input class="studio-range" type="range" min="0" max="100" value="${glow}" data-insp-glow="${esc(s.id)}" />
+        </div>
+        <div>
+          <div class="slider-head"><span class="studio-label" style="margin:0;">Vitesse anim</span><span class="slider-val" id="insp-spd-val">${spd.toFixed(1)}×</span></div>
+          <input class="studio-range" type="range" min="40" max="250" value="${Math.round(spd * 100)}" data-insp-speed="${esc(s.id)}" />
+        </div>
+      </div>
+
       <div class="studio-section">
         <div class="slider-head"><span class="studio-label" style="margin:0;">Taille</span><span class="slider-val" id="insp-sz-val">${size} px</span></div>
-        <input class="studio-range" type="range" min="70" max="360" value="${size}" data-insp-size="${esc(s.id)}" />
+        <input class="studio-range" type="range" min="60" max="380" value="${size}" data-insp-size="${esc(s.id)}" />
       </div>
 
       <div class="studio-section two-col">
@@ -448,10 +549,26 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     box.innerHTML = `<div class="preview-inner">${window.renderStickerVisual({ ...draft, kind: creatorMode })}</div>`;
   }
 
+  function updateInspectorPreviewOnly() {
+    const box = document.getElementById('insp-preview');
+    const cur = getSelectedSticker();
+    if (box && cur) box.innerHTML = `<div class="preview-inner">${window.renderStickerVisual(cur)}</div>`;
+  }
+
   // Click handling
   root.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('[data-tab]');
     if (tabBtn) { activeTab = tabBtn.dataset.tab; render(); return; }
+
+    const applyPal = e.target.closest('[data-apply-palette]');
+    if (applyPal) {
+      const p = PALETTES.find((x) => x.id === applyPal.dataset.applyPalette);
+      if (p) {
+        state = await api.updateConfig({ appearance: { accent: p.primary, style: p.style } });
+        render();
+      }
+      return;
+    }
 
     const styleBtn = e.target.closest('[data-style-choice]');
     if (styleBtn) { state = await api.updateConfig({ appearance: { style: styleBtn.dataset.styleChoice } }); render(); return; }
@@ -476,6 +593,9 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       }
     }
 
+    const catBtn = e.target.closest('[data-cat]');
+    if (catBtn) { activeCategory = catBtn.dataset.cat; render(); return; }
+
     const cmode = e.target.closest('[data-cmode]');
     if (cmode) {
       creatorMode = cmode.dataset.cmode;
@@ -483,8 +603,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       if (creatorMode === 'builtin') {
         const b = window.BUILTIN_STICKERS[0];
         draft.value = b.id; draft.name = b.name; draft.anim = b.defaultAnim;
+        draft.color = b.defaultColor || draft.color;
+        draft.color2 = b.defaultColor2 || draft.color2;
       } else if (creatorMode === 'text') {
-        draft.value = 'MINIMAL'; draft.name = 'MINIMAL'; draft.anim = 'none';
+        draft.value = 'JINX // 26'; draft.name = 'JINX // 26'; draft.anim = 'flicker';
       } else if (creatorMode === 'image') {
         draft.value = ''; draft.srcUrl = ''; draft.name = ''; draft.anim = 'none';
       }
@@ -499,16 +621,32 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         draft.value = b.id;
         draft.name = b.name;
         draft.anim = b.defaultAnim;
+        if (b.defaultColor) draft.color = b.defaultColor;
+        if (b.defaultColor2) draft.color2 = b.defaultColor2;
         render();
       }
       return;
     }
 
+    const dFin = e.target.closest('[data-draft-finish]');
+    if (dFin) { draft.finish = dFin.dataset.draftFinish; render(); return; }
+
     const dAnim = e.target.closest('[data-draft-anim]');
     if (dAnim) { draft.anim = dAnim.dataset.draftAnim; render(); return; }
 
-    const dCol = e.target.closest('[data-draft-color]');
-    if (dCol) { draft.color = dCol.dataset.draftColor; render(); return; }
+    const dPal = e.target.closest('[data-draft-palette]');
+    if (dPal) {
+      const p = PALETTES.find((x) => x.id === dPal.dataset.draftPalette);
+      if (p) { draft.color = p.primary; draft.color2 = p.secondary; render(); }
+      return;
+    }
+
+    const iFin = e.target.closest('[data-insp-finish]');
+    if (iFin && selectedStickerId) {
+      state = await api.updateSticker(selectedStickerId, { finish: iFin.dataset.inspFinish });
+      render();
+      return;
+    }
 
     const iAnim = e.target.closest('[data-insp-anim]');
     if (iAnim && selectedStickerId) {
@@ -517,10 +655,13 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
-    const iCol = e.target.closest('[data-insp-color]');
-    if (iCol && selectedStickerId) {
-      state = await api.updateSticker(selectedStickerId, { color: iCol.dataset.inspColor });
-      render();
+    const iPal = e.target.closest('[data-insp-palette]');
+    if (iPal && selectedStickerId) {
+      const p = PALETTES.find((x) => x.id === iPal.dataset.inspPalette);
+      if (p) {
+        state = await api.updateSticker(selectedStickerId, { color: p.primary, color2: p.secondary });
+        render();
+      }
       return;
     }
 
@@ -546,6 +687,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     } else if (act === 'open-creator') {
       stickerView = 'create';
       render();
+    } else if (act === 'draft-flip') {
+      draft.flipX = !draft.flipX;
+      render();
+    } else if (act === 'insp-flip' && selectedStickerId) {
+      const cur = getSelectedSticker();
+      if (cur) {
+        state = await api.updateSticker(selectedStickerId, { flipX: !cur.flipX });
+        render();
+      }
     } else if (act === 'pick-image') {
       const res = await api.pickStickerImage();
       if (res) {
@@ -560,7 +710,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         kind: creatorMode,
         value: draft.value,
         anim: draft.anim,
+        finish: draft.finish,
         color: draft.color,
+        color2: draft.color2,
+        glow: draft.glow,
+        speed: draft.speed,
+        flipX: draft.flipX,
         size: draft.size,
         opacity: draft.opacity,
         rotation: draft.rotation
@@ -597,8 +752,18 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       render();
       return;
     }
+    if (el.dataset.act === 'draft-color2-picker') {
+      draft.color2 = el.value;
+      render();
+      return;
+    }
     if (el.dataset.act === 'insp-color-picker' && selectedStickerId) {
       state = await api.updateSticker(selectedStickerId, { color: el.value });
+      render();
+      return;
+    }
+    if (el.dataset.act === 'insp-color2-picker' && selectedStickerId) {
+      state = await api.updateSticker(selectedStickerId, { color2: el.value });
       render();
       return;
     }
@@ -640,6 +805,20 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       updateCreatorPreviewOnly();
       return;
     }
+    if (el.dataset.act === 'draft-glow') {
+      draft.glow = Number(el.value);
+      const v = document.getElementById('draft-glow-val');
+      if (v) v.textContent = `${draft.glow}%`;
+      updateCreatorPreviewOnly();
+      return;
+    }
+    if (el.dataset.act === 'draft-speed') {
+      draft.speed = Number(el.value) / 100;
+      const v = document.getElementById('draft-spd-val');
+      if (v) v.textContent = `${draft.speed.toFixed(1)}×`;
+      updateCreatorPreviewOnly();
+      return;
+    }
     if (el.dataset.inspSize) {
       const sz = Number(el.value);
       const v = document.getElementById('insp-sz-val');
@@ -652,9 +831,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const v = document.getElementById('insp-op-val');
       if (v) v.textContent = `${el.value}%`;
       state = await api.updateSticker(el.dataset.inspOp, { opacity: op });
-      const box = document.getElementById('insp-preview');
-      const cur = getSelectedSticker();
-      if (box && cur) box.innerHTML = `<div class="preview-inner">${window.renderStickerVisual(cur)}</div>`;
+      updateInspectorPreviewOnly();
       return;
     }
     if (el.dataset.inspRot) {
@@ -662,9 +839,23 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const v = document.getElementById('insp-rot-val');
       if (v) v.textContent = `${r}°`;
       state = await api.updateSticker(el.dataset.inspRot, { rotation: r });
-      const box = document.getElementById('insp-preview');
-      const cur = getSelectedSticker();
-      if (box && cur) box.innerHTML = `<div class="preview-inner">${window.renderStickerVisual(cur)}</div>`;
+      updateInspectorPreviewOnly();
+      return;
+    }
+    if (el.dataset.inspGlow) {
+      const g = Number(el.value);
+      const v = document.getElementById('insp-glow-val');
+      if (v) v.textContent = `${g}%`;
+      state = await api.updateSticker(el.dataset.inspGlow, { glow: g });
+      updateInspectorPreviewOnly();
+      return;
+    }
+    if (el.dataset.inspSpeed) {
+      const sp = Number(el.value) / 100;
+      const v = document.getElementById('insp-spd-val');
+      if (v) v.textContent = `${sp.toFixed(1)}×`;
+      state = await api.updateSticker(el.dataset.inspSpeed, { speed: sp });
+      updateInspectorPreviewOnly();
     }
   });
 
