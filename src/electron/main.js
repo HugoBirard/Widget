@@ -113,6 +113,18 @@ function pinWindowsToDesktop(targetWindows = null) {
   }
 }
 
+function floatWindowsAboveApps(targetWindows = null) {
+  if (process.platform === 'win32') {
+    writePinCommand('float', targetWindows);
+  }
+}
+
+function syncPinHelperState() {
+  if (process.platform !== 'win32') return;
+  const cmd = (peekMode || !config.locked) ? 'sync-floating' : 'sync-locked';
+  writePinCommand(cmd, getAllDesktopWindows());
+}
+
 function sendWindowsToDesktopBottom(targetWindows = null) {
   if (peekMode || !config.locked) return;
   const list = targetWindows || getAllDesktopWindows();
@@ -213,7 +225,7 @@ function getClientState() {
   };
 }
 
-function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBoundsChange, onClosed }) {
+function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, clickThrough = false, onBoundsChange, onClosed }) {
   const winOptions = {
     x: bounds.x,
     y: bounds.y,
@@ -250,11 +262,16 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
 
   const win = new BrowserWindow(winOptions);
 
+  // Apply click-through BEFORE prep so Chromium's SetWindowLong never overwrites WS_EX_TOOLWINDOW!
+  if (clickThrough) {
+    win.setIgnoreMouseEvents(Boolean(config.locked));
+  }
+
   // CRITICAL FOR WINDOWS 11 VIRTUAL DESKTOPS:
-  // Apply WS_EX_TOOLWINDOW & strip WS_EX_APPWINDOW BEFORE the window is ever shown,
-  // so Windows 11 pins every widget & sticker globally to ALL virtual desktops and never adds it to the dock!
+  // Apply WS_EX_TOOLWINDOW & anchor GWLP_HWNDPARENT = Progman BEFORE the window is ever shown,
+  // so Windows 11 keeps every widget & sticker 100% identical across ALL virtual desktops!
   if (process.platform === 'win32') {
-    writePinCommand('prep', [win]);
+    writePinCommand((peekMode || !config.locked) ? 'float' : 'prep', [win]);
   }
 
   if (process.platform === 'darwin' || process.platform === 'linux') {
@@ -270,18 +287,20 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
 
   win.once('ready-to-show', () => {
     if (!config.gameMode) {
+      const floating = peekMode || !config.locked;
       if (process.platform === 'win32') {
-        writePinCommand('prep', [win]);
+        writePinCommand(floating ? 'float' : 'prep', [win]);
       }
       setTimeout(() => {
         if (win.isDestroyed() || config.gameMode) return;
         win.showInactive();
-        pinWindowsToDesktop([win]);
         if (peekMode || !config.locked) {
+          floatWindowsAboveApps([win]);
           win.setAlwaysOnTop(true, peekMode ? 'screen-saver' : 'floating');
           win.moveTop();
         } else {
-          setTimeout(() => sendWindowsToDesktopBottom([win]), 120);
+          pinWindowsToDesktop([win]);
+          setTimeout(() => syncPinHelperState(), 120);
         }
       }, process.platform === 'win32' ? 60 : 0);
     }
@@ -391,6 +410,7 @@ function createStickerWindow(sticker) {
     minW: 70,
     minH: 70,
     query: { sticker: sticker.id },
+    clickThrough: true,
     onBoundsChange: (b) => {
       config.stickers = (config.stickers || []).map((s) =>
         s.id === sticker.id ? { ...s, x: b.x, y: b.y, width: b.width, height: b.height } : s
@@ -399,9 +419,6 @@ function createStickerWindow(sticker) {
     },
     onClosed: () => stickerWindows.delete(sticker.id)
   });
-
-  // Stickers are strictly click-through when locked: clicking them does NOTHING!
-  win.setIgnoreMouseEvents(Boolean(config.locked));
 
   stickerWindows.set(sticker.id, win);
   return win;
@@ -491,9 +508,14 @@ function broadcastConfig() {
 }
 
 function applyZOrder() {
+  const floating = peekMode || !config.locked;
+  if (floating) {
+    // Detach GWLP_HWNDPARENT from Progman first so windows can rise cleanly above all apps
+    floatWindowsAboveApps();
+  }
   for (const win of getAllDesktopWindows()) {
     if (win.isDestroyed() || !win.isVisible()) continue;
-    if (peekMode || !config.locked) {
+    if (floating) {
       win.setAlwaysOnTop(true, peekMode ? 'screen-saver' : 'floating');
       win.showInactive();
       win.moveTop();
@@ -501,17 +523,18 @@ function applyZOrder() {
       win.setAlwaysOnTop(false);
     }
   }
-  if (!peekMode && config.locked) {
-    // Re-apply full WS_EX_TOOLWINDOW + ~WS_EX_APPWINDOW + ~WS_EX_TOPMOST + HWND_BOTTOM
-    // so editing/locking widgets or stickers never leaves entries in the dock/taskbar/Alt+Tab
-    pinWindowsToDesktop();
+  if (!floating) {
+    // Re-apply full WS_EX_TOOLWINDOW + GWLP_HWNDPARENT = Progman + ~WS_EX_APPWINDOW + HWND_BOTTOM
+    // and push the live HWND list to the kernel Virtual Desktop switch watcher!
+    syncPinHelperState();
     scheduleSurfaceRefresh();
     setTimeout(() => {
-      pinWindowsToDesktop();
+      syncPinHelperState();
       refreshTransparentSurfaces();
     }, 150);
-    setTimeout(() => pinWindowsToDesktop(), 400);
+    setTimeout(() => syncPinHelperState(), 400);
   } else {
+    syncPinHelperState();
     scheduleSurfaceRefresh();
   }
 }
@@ -869,6 +892,9 @@ ipcMain.handle('set-input-focus', (event, enabled) => {
   } else {
     win.blur();
     win.setFocusable(false);
+    if (!peekMode && config.locked) {
+      pinWindowsToDesktop([win]);
+    }
     scheduleSurfaceRefresh();
   }
   return true;
