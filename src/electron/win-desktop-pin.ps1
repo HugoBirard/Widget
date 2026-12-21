@@ -161,12 +161,13 @@ public class DesktopPinApi {
         if (IsIconic(hwnd)) {
             ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
         }
+        if (!IsWindowVisible(hwnd)) return;
         IntPtr desktopHost = GetDesktopHostHwnd();
         if (desktopHost != IntPtr.Zero && GetWindow(hwnd, GW_OWNER) != desktopHost) {
             SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, desktopHost);
             styleChanged = true;
         }
-        uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         if (styleChanged) flags |= SWP_FRAMECHANGED;
         SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
         // Because owner == Progman, HWND_BOTTOM keeps it immediately ABOVE Progman and strictly BELOW all normal apps!

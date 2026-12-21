@@ -86,6 +86,10 @@ function getAllDesktopWindows() {
   return [...widgetsModule.getWindows(), ...stickersModule.getWindows()];
 }
 
+function getVisibleDesktopWindows() {
+  return getAllDesktopWindows().filter((w) => w && !w.isDestroyed() && w.isVisible());
+}
+
 function writePinCommand(cmd, targetWindows = null) {
   if (process.platform !== 'win32') return;
   const list = targetWindows || getAllDesktopWindows();
@@ -118,7 +122,15 @@ function floatWindowsAboveApps(targetWindows = null) {
 function syncPinHelperState() {
   if (process.platform !== 'win32') return;
   const cmd = (peekMode || !config.locked) ? 'sync-floating' : 'sync-locked';
-  writePinCommand(cmd, getAllDesktopWindows());
+  const ids = getVisibleDesktopWindows()
+    .map((w) => getNativeHwndInt(w))
+    .filter(Boolean);
+  if (!pinHelper) startPinHelper();
+  if (pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
+    try {
+      pinHelper.stdin.write(`${cmd} ${ids.join(',')}\n`);
+    } catch {}
+  }
 }
 
 function sendWindowsToDesktopBottom(targetWindows = null) {
