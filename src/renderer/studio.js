@@ -31,10 +31,25 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
   const STYLES = [
     { id: 'hyprland', name: 'Hyprland Néon', desc: 'Verre sombre + bordure dégradée cyan/lavande' },
+    { id: 'arcane',   name: 'Arcane Néon',   desc: 'Noir profond + néon rose Jinx & cyan électrique' },
+    { id: 'tokyo',    name: 'Tokyo Night',   desc: 'Bleu nuit Tokyo, accents lavande & glace' },
     { id: 'adwaita',  name: 'Fedora Adwaita', desc: 'Charbon mat sobre, bordure fine' },
     { id: 'glass',    name: 'Frosted Glass', desc: 'Ultra translucide, filet blanc minimal' },
     { id: 'cyber',    name: 'Cyber Terminal', desc: 'Noir profond, néon électrique & mono' },
     { id: 'minimal',  name: 'Minimaliste', desc: 'Sans bordure, fondu dans le fond' }
+  ];
+
+  const FONT_SCALES = [
+    { id: 'compact', name: 'Compact' },
+    { id: 'normal',  name: 'Normal' },
+    { id: 'large',   name: 'Grand' }
+  ];
+
+  const BORDER_MODES = [
+    { id: 'none',   name: 'Sans' },
+    { id: 'thin',   name: 'Fine' },
+    { id: 'normal', name: 'Standard' },
+    { id: 'glow',   name: 'Néon Glow' }
   ];
 
   const SHAPES = [
@@ -166,23 +181,32 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         </div>
       </div>
 
-      <div class="studio-section">
-        <div class="studio-label">Forme des cartes</div>
-        <div class="pill-row">
-          ${SHAPES.map(
-            (sh) => `<button class="seg-btn ${app.shape === sh.id ? 'selected' : ''}" data-shape-choice="${sh.id}">${sh.name}</button>`
-          ).join('')}
+      <div class="studio-section two-col">
+        <div>
+          <div class="studio-label">Forme des cartes</div>
+          <div class="pill-row">
+            ${SHAPES.map(
+              (sh) => `<button class="seg-btn ${app.shape === sh.id ? 'selected' : ''}" data-shape-choice="${sh.id}">${sh.name}</button>`
+            ).join('')}
+          </div>
+        </div>
+        <div>
+          <div class="studio-label">Bordure des widgets</div>
+          <div class="pill-row">
+            ${BORDER_MODES.map(
+              (bm) => `<button class="seg-btn ${(app.borderMode || 'normal') === bm.id ? 'selected' : ''}" data-border-choice="${bm.id}">${bm.name}</button>`
+            ).join('')}
+          </div>
         </div>
       </div>
 
       <div class="studio-section two-col">
         <div>
-          <div class="studio-label">Couleur d'accent</div>
-          <div class="swatch-row">
-            ${ACCENTS.map(
-              (c) => `<button class="swatch ${(app.accent || '').toLowerCase() === c.hex ? 'selected' : ''}" style="background:${c.hex}" title="${c.name}" data-accent="${c.hex}"></button>`
+          <div class="studio-label">Taille du texte</div>
+          <div class="pill-row">
+            ${FONT_SCALES.map(
+              (fs) => `<button class="seg-btn ${(app.fontScale || 'normal') === fs.id ? 'selected' : ''}" data-font-choice="${fs.id}">${fs.name}</button>`
             ).join('')}
-            <input type="color" class="color-picker" value="${esc(app.accent || '#33ccff')}" data-act="accent-picker" title="Couleur libre" />
           </div>
         </div>
         <div>
@@ -191,6 +215,16 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
             <button class="seg-btn ${state.theme !== 'light' ? 'selected' : ''}" data-theme-choice="dark">Sombre</button>
             <button class="seg-btn ${state.theme === 'light' ? 'selected' : ''}" data-theme-choice="light">Clair</button>
           </div>
+        </div>
+      </div>
+
+      <div class="studio-section">
+        <div class="studio-label">Couleur d'accent</div>
+        <div class="swatch-row">
+          ${ACCENTS.map(
+            (c) => `<button class="swatch ${(app.accent || '').toLowerCase() === c.hex ? 'selected' : ''}" style="background:${c.hex}" title="${c.name}" data-accent="${c.hex}"></button>`
+          ).join('')}
+          <input type="color" class="color-picker" value="${esc(app.accent || '#33ccff')}" data-act="accent-picker" title="Couleur libre" />
         </div>
       </div>
 
@@ -208,6 +242,8 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const clk = disp.clock || {};
     const stk = disp.stocks || {};
     const sys = disp.system || {};
+    const lch = disp.launcher || {};
+    const quo = disp.quote || {};
     const chk = (key, label, checked) => `
       <label class="toggle-row">
         <span>${label}</span>
@@ -215,16 +251,19 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       </label>`;
 
     return `
-      <h2 class="studio-heading">Choix d'affichage</h2>
-      <p class="studio-hint">Active uniquement les modules et détails qui te sont utiles.</p>
+      <h2 class="studio-heading">Choix d'affichage & Widgets</h2>
+      <p class="studio-hint">Active les widgets que tu veux sur ton bureau (7 modules disponibles).</p>
 
       <div class="studio-section">
         <div class="studio-label">Widgets actifs</div>
         <div class="toggle-grid">
-          ${chk('widget.clock',  'Horloge & Météo', Boolean(state.widgets?.clock?.enabled))}
-          ${chk('widget.stocks', 'Bourse & Crypto', Boolean(state.widgets?.stocks?.enabled))}
-          ${chk('widget.system', 'Monitoring Système', Boolean(state.widgets?.system?.enabled))}
-          ${chk('widget.notes',  'Notes & To-Do', Boolean(state.widgets?.notes?.enabled))}
+          ${chk('widget.clock',    'Horloge & Météo', Boolean(state.widgets?.clock?.enabled))}
+          ${chk('widget.stocks',   'Bourse & Crypto', Boolean(state.widgets?.stocks?.enabled))}
+          ${chk('widget.system',   'Monitoring Système', Boolean(state.widgets?.system?.enabled))}
+          ${chk('widget.notes',    'Notes & To-Do', Boolean(state.widgets?.notes?.enabled))}
+          ${chk('widget.pomodoro', 'Focus & Pomodoro', Boolean(state.widgets?.pomodoro?.enabled))}
+          ${chk('widget.launcher', 'Raccourcis Rapides', Boolean(state.widgets?.launcher?.enabled))}
+          ${chk('widget.quote',    'Objectif & Inspiration', Boolean(state.widgets?.quote?.enabled))}
         </div>
       </div>
 
@@ -254,6 +293,23 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           ${chk('display.system.showCpu',    'Barre CPU', sys.showCpu !== false)}
           ${chk('display.system.showRam',    'Barre RAM', sys.showRam !== false)}
           ${chk('display.system.showFooter', 'Threads & Uptime', sys.showFooter !== false)}
+        </div>
+      </div>
+
+      <div class="studio-section two-col">
+        <div>
+          <div class="studio-label">Raccourcis Rapides</div>
+          <div class="pill-row">
+            <button class="seg-btn ${Number(lch.cols || 3) === 2 ? 'selected' : ''}" data-launcher-cols="2">2 colonnes</button>
+            <button class="seg-btn ${Number(lch.cols || 3) !== 2 ? 'selected' : ''}" data-launcher-cols="3">3 colonnes</button>
+          </div>
+        </div>
+        <div>
+          <div class="studio-label">Objectif & Inspiration</div>
+          <div class="toggle-grid" style="grid-template-columns:1fr;">
+            ${chk('display.quote.showGoal',  'Objectif du jour', quo.showGoal !== false)}
+            ${chk('display.quote.showQuote', 'Citation inspirante', quo.showQuote !== false)}
+          </div>
         </div>
       </div>
     `;
@@ -575,6 +631,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
     const shapeBtn = e.target.closest('[data-shape-choice]');
     if (shapeBtn) { state = await api.updateConfig({ appearance: { shape: shapeBtn.dataset.shapeChoice } }); render(); return; }
+
+    const borderBtn = e.target.closest('[data-border-choice]');
+    if (borderBtn) { state = await api.updateConfig({ appearance: { borderMode: borderBtn.dataset.borderChoice } }); render(); return; }
+
+    const fontBtn = e.target.closest('[data-font-choice]');
+    if (fontBtn) { state = await api.updateConfig({ appearance: { fontScale: fontBtn.dataset.fontChoice } }); render(); return; }
+
+    const lCols = e.target.closest('[data-launcher-cols]');
+    if (lCols) { state = await api.updateConfig({ display: { launcher: { cols: Number(lCols.dataset.launcherCols) } } }); render(); return; }
 
     const accBtn = e.target.closest('[data-accent]');
     if (accBtn) { state = await api.updateConfig({ appearance: { accent: accBtn.dataset.accent } }); render(); return; }

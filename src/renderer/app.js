@@ -49,6 +49,10 @@ const api = window.widgetAPI || {
   },
   getSystem: async () => (await fetch('/api/system')).json(),
   hideWidget: async () => false,
+  openExternal: async (url) => {
+    if (/^https?:\/\//i.test(String(url || ''))) window.open(url, '_blank', 'noopener');
+    return true;
+  },
   onConfigUpdated: () => () => {}
 };
 
@@ -69,6 +73,8 @@ function applyGlobalTheme(cfg) {
   html.setAttribute('data-theme', cfg.theme === 'light' ? 'light' : 'dark');
   html.setAttribute('data-style', app.style || 'hyprland');
   html.setAttribute('data-shape', app.shape || 'rounded');
+  html.setAttribute('data-font-scale', app.fontScale || 'normal');
+  html.setAttribute('data-border', app.borderMode || 'normal');
   if (app.accent) html.style.setProperty('--accent', app.accent);
   if (typeof app.bgOpacity === 'number') {
     html.style.setProperty('--bg-opacity', String(app.bgOpacity));
@@ -688,6 +694,333 @@ function mountNotesWidget(container) {
   });
 }
 
+/* ================= POMODORO / FOCUS TIMER WIDGET ================= */
+function mountPomodoroWidget(container) {
+  const MODES = {
+    focus:  { label: 'Focus',  sec: 25 * 60 },
+    short:  { label: 'Pause',  sec: 5 * 60 },
+    long:   { label: 'Longue', sec: 15 * 60 },
+    chrono: { label: 'Chrono', sec: 0 }
+  };
+  let mode = 'focus';
+  let remaining = MODES.focus.sec;
+  let elapsed = 0;
+  let running = false;
+  let sessions = 0;
+  let timerId = null;
+
+  container.innerHTML = `
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="pomodoro">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Focus & Pomodoro</div>
+          <div class="widget-actions">
+            <span class="pomo-badge" data-role="sessions">0 session</span>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <div class="pomo-modes" data-role="modes">
+          <button class="pomo-tab active" data-pomo-mode="focus">Focus</button>
+          <button class="pomo-tab" data-pomo-mode="short">5m</button>
+          <button class="pomo-tab" data-pomo-mode="long">15m</button>
+          <button class="pomo-tab" data-pomo-mode="chrono">Chrono</button>
+        </div>
+        <div class="pomo-center">
+          <svg class="pomo-ring" viewBox="0 0 110 110">
+            <circle cx="55" cy="55" r="46" class="pomo-track"/>
+            <circle cx="55" cy="55" r="46" class="pomo-progress" data-role="ring"/>
+          </svg>
+          <div class="pomo-time" data-role="time">25:00</div>
+        </div>
+        <div class="pomo-controls">
+          <button class="pill-btn" data-action="pomo-toggle" data-role="toggle-btn">▶ Démarrer</button>
+          <button class="icon-btn" data-action="pomo-reset" title="Réinitialiser">${ICONS.refresh}</button>
+        </div>
+      </section>
+    </div>
+  `;
+
+  bindCommonEditActions(container);
+  const timeEl = container.querySelector('[data-role="time"]');
+  const ringEl = container.querySelector('[data-role="ring"]');
+  const toggleBtn = container.querySelector('[data-role="toggle-btn"]');
+  const sessEl = container.querySelector('[data-role="sessions"]');
+  const CIRC = 2 * Math.PI * 46;
+  ringEl.style.strokeDasharray = `${CIRC}`;
+
+  const fmt = (sec) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const renderPomo = () => {
+    const isChrono = mode === 'chrono';
+    timeEl.textContent = fmt(isChrono ? elapsed : remaining);
+    const ratio = isChrono ? ((elapsed % 60) / 60) : (MODES[mode].sec ? remaining / MODES[mode].sec : 0);
+    ringEl.style.strokeDashoffset = `${CIRC * (1 - ratio)}`;
+    toggleBtn.textContent = running ? '⏸ Pause' : '▶ Démarrer';
+    sessEl.textContent = `${sessions} session${sessions > 1 ? 's' : ''}`;
+    container.querySelectorAll('[data-pomo-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.pomoMode === mode);
+    });
+  };
+
+  const stopTimer = () => {
+    running = false;
+    if (timerId) { clearInterval(timerId); timerId = null; }
+    renderPomo();
+  };
+
+  const startTimer = () => {
+    if (running) return;
+    running = true;
+    timerId = setInterval(() => {
+      if (mode === 'chrono') {
+        elapsed += 1;
+      } else if (remaining > 0) {
+        remaining -= 1;
+        if (remaining === 0) {
+          if (mode === 'focus') sessions += 1;
+          stopTimer();
+          return;
+        }
+      }
+      renderPomo();
+    }, 1000);
+    renderPomo();
+  };
+
+  renderPomo();
+
+  container.addEventListener('click', (e) => {
+    const mBtn = e.target.closest('[data-pomo-mode]');
+    if (mBtn) {
+      stopTimer();
+      mode = mBtn.dataset.pomoMode;
+      remaining = MODES[mode].sec;
+      elapsed = 0;
+      renderPomo();
+      return;
+    }
+    const actBtn = e.target.closest('[data-action]');
+    if (!actBtn) return;
+    const act = actBtn.dataset.action;
+    if (act === 'pomo-toggle') {
+      if (running) stopTimer();
+      else startTimer();
+    } else if (act === 'pomo-reset') {
+      stopTimer();
+      remaining = MODES[mode].sec;
+      elapsed = 0;
+      renderPomo();
+    } else if (act === 'close') {
+      api.hideWidget('pomodoro');
+    }
+  });
+}
+
+/* ================= QUICK LAUNCHER / SHORTCUTS WIDGET ================= */
+function mountLauncherWidget(container) {
+  container.innerHTML = `
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="launcher">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Raccourcis Rapides</div>
+          <div class="widget-actions">
+            <button class="icon-btn" data-action="toggle-add-sc" title="Ajouter un lien">${ICONS.plus}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <form class="inline-form hidden" data-role="sc-form">
+          <input class="text-input" data-role="sc-label" type="text" placeholder="Nom (ex: Notion)" />
+          <input class="text-input" data-role="sc-url" type="text" placeholder="https://..." />
+          <button class="pill-btn" type="submit">OK</button>
+        </form>
+        <div class="launcher-grid" data-role="grid"></div>
+      </section>
+    </div>
+  `;
+
+  bindCommonEditActions(container);
+  const gridEl = container.querySelector('[data-role="grid"]');
+  const form = container.querySelector('[data-role="sc-form"]');
+  const labelIn = form.querySelector('[data-role="sc-label"]');
+  const urlIn = form.querySelector('[data-role="sc-url"]');
+
+  const renderGrid = () => {
+    const cols = Number(state.display?.launcher?.cols || 3);
+    gridEl.style.gridTemplateColumns = `repeat(${cols === 2 ? 2 : 3}, 1fr)`;
+    const items = state.shortcuts || [];
+    if (!items.length) {
+      gridEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Clique sur + pour ajouter un site favori.</div>`;
+      return;
+    }
+    gridEl.innerHTML = items
+      .map((sc) => {
+        const col = sc.color || '#33ccff';
+        const initials = escapeHtml((sc.label || '?').slice(0, 2).toUpperCase());
+        return `
+          <div class="launcher-tile" data-open-url="${escapeHtml(sc.url)}" title="${escapeHtml(sc.url)}" style="--sc-col:${escapeHtml(col)}">
+            <span class="launcher-dot">${initials}</span>
+            <span class="launcher-name">${escapeHtml(sc.label)}</span>
+            <button class="launcher-del" data-del-sc="${escapeHtml(sc.id)}" title="Retirer">×</button>
+          </div>`;
+      })
+      .join('');
+  };
+
+  renderGrid();
+  liveUpdaters.push(renderGrid);
+
+  container.addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-del-sc]');
+    if (delBtn) {
+      e.stopPropagation();
+      const id = delBtn.dataset.delSc;
+      state = await api.updateConfig({ shortcuts: (state.shortcuts || []).filter((x) => x.id !== id) });
+      renderGrid();
+      return;
+    }
+    const tile = e.target.closest('[data-open-url]');
+    if (tile && state.locked) {
+      api.openExternal(tile.dataset.openUrl);
+      return;
+    }
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    if (btn.dataset.action === 'toggle-add-sc') {
+      form.classList.toggle('hidden');
+      if (!form.classList.contains('hidden')) {
+        api.setInputFocus(true);
+        setTimeout(() => labelIn.focus(), 20);
+      } else {
+        api.setInputFocus(false);
+      }
+    } else if (btn.dataset.action === 'close') {
+      api.hideWidget('launcher');
+    }
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const label = labelIn.value.trim();
+    let url = urlIn.value.trim();
+    if (!label || !url) return;
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    const palette = ['#33ccff', '#ff2e97', '#cba6f7', '#00ff99', '#f9e2af', '#ff4655'];
+    const color = palette[(state.shortcuts || []).length % palette.length];
+    const next = [...(state.shortcuts || []), { id: `sc-${Date.now()}`, label, url, color }];
+    labelIn.value = '';
+    urlIn.value = '';
+    form.classList.add('hidden');
+    api.setInputFocus(false);
+    state = await api.updateConfig({ shortcuts: next });
+    renderGrid();
+  });
+}
+
+/* ================= DAILY GOAL & QUOTE WIDGET ================= */
+function mountQuoteWidget(container) {
+  const QUOTES = [
+    { text: 'La simplicité est la sophistication suprême.', author: 'Léonard de Vinci' },
+    { text: 'Fais les choses simples aussi propres que les grandes.', author: 'Hypr Philosophy' },
+    { text: 'Un petit pas chaque jour bat un sprint une fois par mois.', author: 'Focus' },
+    { text: 'Le code propre se lit comme une prose bien écrite.', author: 'Grady Booch' },
+    { text: 'Moins de bruit, plus de signal.', author: 'Minimalism' },
+    { text: 'Ce qui se mesure s’améliore.', author: 'Peter Drucker' },
+    { text: 'Reste curieux, construis des trucs cool.', author: 'Builder' },
+    { text: 'La discipline crée la liberté.', author: 'Focus' },
+    { text: 'Perfection is achieved when there is nothing left to take away.', author: 'Saint-Exupéry' },
+    { text: 'Stay focused. Ship cleanly.', author: 'Dev' }
+  ];
+  let qIdx = new Date().getDate() % QUOTES.length;
+
+  container.innerHTML = `
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="quote">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Objectif & Focus</div>
+          <div class="widget-actions">
+            <button class="icon-btn" data-action="edit-goal" title="Modifier l'objectif">${ICONS.pin}</button>
+            <button class="icon-btn" data-action="next-quote" title="Nouvelle citation">${ICONS.refresh}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <form class="inline-form hidden" data-role="goal-form">
+          <input class="text-input" type="text" placeholder="Ton objectif principal du jour..." />
+          <button class="pill-btn" type="submit">OK</button>
+        </form>
+        <div class="goal-box" data-role="goal-box"></div>
+        <div class="quote-box" data-role="quote-box"></div>
+      </section>
+    </div>
+  `;
+
+  bindCommonEditActions(container);
+  const goalBox = container.querySelector('[data-role="goal-box"]');
+  const quoteBox = container.querySelector('[data-role="quote-box"]');
+  const form = container.querySelector('[data-role="goal-form"]');
+  const input = form.querySelector('input');
+
+  const renderContent = () => {
+    const d = state.display?.quote || {};
+    const g = state.dailyGoal || { text: 'Définir un objectif du jour', done: false };
+    goalBox.classList.toggle('hidden', d.showGoal === false);
+    quoteBox.classList.toggle('hidden', d.showQuote === false);
+    goalBox.innerHTML = `
+      <div class="goal-row ${g.done ? 'done' : ''}" data-action="toggle-goal">
+        <span class="note-check">${g.done ? '✓' : ''}</span>
+        <span class="goal-text">${escapeHtml(g.text || 'Définir un objectif du jour')}</span>
+      </div>`;
+    const q = QUOTES[qIdx];
+    quoteBox.innerHTML = `
+      <div class="quote-text">« ${escapeHtml(q.text)} »</div>
+      <div class="quote-author">— ${escapeHtml(q.author)}</div>`;
+  };
+
+  renderContent();
+  liveUpdaters.push(renderContent);
+
+  container.addEventListener('click', async (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const act = el.dataset.action;
+    if (act === 'toggle-goal') {
+      const g = state.dailyGoal || { text: '', done: false };
+      state = await api.updateConfig({ dailyGoal: { ...g, done: !g.done } });
+      renderContent();
+    } else if (act === 'edit-goal') {
+      form.classList.toggle('hidden');
+      if (!form.classList.contains('hidden')) {
+        input.value = state.dailyGoal?.text || '';
+        api.setInputFocus(true);
+        setTimeout(() => input.focus(), 20);
+      } else {
+        api.setInputFocus(false);
+      }
+    } else if (act === 'next-quote') {
+      qIdx = (qIdx + 1) % QUOTES.length;
+      renderContent();
+    } else if (act === 'close') {
+      api.hideWidget('quote');
+    }
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    form.classList.add('hidden');
+    api.setInputFocus(false);
+    state = await api.updateConfig({ dailyGoal: { text, done: false } });
+    renderContent();
+  });
+}
+
 /* ================= SINGLE DECORATIVE STICKER WINDOW ================= */
 function mountSingleSticker(container, stickerId) {
   document.body.classList.add('sticker-mode');
@@ -746,7 +1079,10 @@ async function init() {
     clock: mountClockWidget,
     stocks: mountStocksWidget,
     system: mountSystemWidget,
-    notes: mountNotesWidget
+    notes: mountNotesWidget,
+    pomodoro: mountPomodoroWidget,
+    launcher: mountLauncherWidget,
+    quote: mountQuoteWidget
   };
 
   if (singleWidget && mountMap[singleWidget]) {
@@ -773,6 +1109,9 @@ async function init() {
       <div id="slot-stocks"></div>
       <div id="slot-system"></div>
       <div id="slot-notes"></div>
+      <div id="slot-pomodoro"></div>
+      <div id="slot-launcher"></div>
+      <div id="slot-quote"></div>
     </div>
   `;
 
@@ -780,6 +1119,9 @@ async function init() {
   mountStocksWidget(document.getElementById('slot-stocks'));
   mountSystemWidget(document.getElementById('slot-system'));
   mountNotesWidget(document.getElementById('slot-notes'));
+  mountPomodoroWidget(document.getElementById('slot-pomodoro'));
+  mountLauncherWidget(document.getElementById('slot-launcher'));
+  mountQuoteWidget(document.getElementById('slot-quote'));
 
   document.getElementById('open-studio').addEventListener('click', () => api.openStudio('style'));
   const toggleBtn = document.getElementById('theme-toggle');

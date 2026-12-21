@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, dialog, shell } = require('electron');
 const { loadConfig, saveConfig, ensureStickersDir, STICKERS_DIR, DEFAULT_CONFIG, deepMerge } = require('../shared/config');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
@@ -29,10 +29,13 @@ const PEEK_SHORTCUT = 'Alt+W';
 const STUDIO_SHORTCUT = 'Alt+S';
 
 const WIDGET_META = {
-  clock:  { title: 'Horloge & Météo', minW: 220, minH: 130 },
-  stocks: { title: 'Bourse & Crypto', minW: 230, minH: 160 },
-  system: { title: 'Monitoring PC',   minW: 220, minH: 130 },
-  notes:  { title: 'Notes & To-Do',   minW: 220, minH: 160 }
+  clock:    { title: 'Horloge & Météo',        minW: 220, minH: 130 },
+  stocks:   { title: 'Bourse & Crypto',        minW: 230, minH: 160 },
+  system:   { title: 'Monitoring PC',          minW: 220, minH: 130 },
+  notes:    { title: 'Notes & To-Do',          minW: 220, minH: 160 },
+  pomodoro: { title: 'Focus & Pomodoro',       minW: 230, minH: 185 },
+  launcher: { title: 'Raccourcis Rapides',     minW: 230, minH: 150 },
+  quote:    { title: 'Objectif & Inspiration', minW: 230, minH: 145 }
 };
 
 function startPinHelper() {
@@ -658,9 +661,19 @@ ipcMain.handle('update-config', (_event, patch) => {
   if (Array.isArray(patch.stocks)) config.stocks = patch.stocks;
   if (Array.isArray(patch.notes)) config.notes = patch.notes;
   if (Array.isArray(patch.stickers)) config.stickers = patch.stickers;
+  if (Array.isArray(patch.shortcuts)) config.shortcuts = patch.shortcuts;
   saveConfig(config);
   syncWindows();
   return getClientState();
+});
+
+ipcMain.handle('open-external', (_event, targetUrl) => {
+  const s = String(targetUrl || '').trim();
+  if (/^https?:\/\//i.test(s)) {
+    shell.openExternal(s);
+    return true;
+  }
+  return false;
 });
 
 ipcMain.handle('toggle-edit-mode', () => {

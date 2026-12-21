@@ -76,6 +76,7 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(patch.stocks)) config.stocks = patch.stocks;
       if (Array.isArray(patch.notes)) config.notes = patch.notes;
       if (Array.isArray(patch.stickers)) config.stickers = patch.stickers;
+      if (Array.isArray(patch.shortcuts)) config.shortcuts = patch.shortcuts;
       saveConfig(config);
       return sendJson(res, 200, formatWebConfig());
     }

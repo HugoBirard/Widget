@@ -29,9 +29,23 @@ const DEFAULT_CONFIG = {
     { id: 'n1', text: 'Bienvenue sur Hypr / Adwaita Widgets', done: true },
     { id: 'n2', text: 'Personnaliser via le Studio', done: false }
   ],
+  shortcuts: [
+    { id: 'sc1', label: 'GitHub',   url: 'https://github.com',        color: '#cba6f7' },
+    { id: 'sc2', label: 'YouTube',  url: 'https://youtube.com',       color: '#ff4655' },
+    { id: 'sc3', label: 'ChatGPT',  url: 'https://chatgpt.com',       color: '#00ff99' },
+    { id: 'sc4', label: 'Twitch',   url: 'https://twitch.tv',         color: '#9146ff' },
+    { id: 'sc5', label: 'Spotify',  url: 'https://open.spotify.com',  color: '#1db954' },
+    { id: 'sc6', label: 'Gmail',    url: 'https://mail.google.com',   color: '#33ccff' }
+  ],
+  dailyGoal: {
+    text: 'Rester focus et avancer sur mes projets',
+    done: false
+  },
   appearance: {
-    style: 'hyprland', // 'hyprland' | 'adwaita' | 'glass' | 'cyber' | 'minimal'
-    shape: 'rounded',  // 'rounded' | 'pill' | 'sharp' | 'cut'
+    style: 'hyprland',    // 'hyprland' | 'arcane' | 'tokyo' | 'adwaita' | 'glass' | 'cyber' | 'minimal'
+    shape: 'rounded',     // 'rounded' | 'pill' | 'sharp' | 'cut'
+    fontScale: 'normal',  // 'compact' | 'normal' | 'large'
+    borderMode: 'normal', // 'none' | 'thin' | 'normal' | 'glow'
     accent: '#33ccff',
     bgOpacity: 0.90
   },
@@ -52,13 +66,23 @@ const DEFAULT_CONFIG = {
       showCpu: true,
       showRam: true,
       showFooter: true
+    },
+    launcher: {
+      cols: 3
+    },
+    quote: {
+      showGoal: true,
+      showQuote: true
     }
   },
   widgets: {
-    clock:  { enabled: true,  x: 22,   y: 44,  width: 332, height: 214 },
-    system: { enabled: true,  x: 22,   y: 266, width: 332, height: 220 },
-    stocks: { enabled: true,  x: 22,   y: 494, width: 332, height: 422 },
-    notes:  { enabled: false, x: 1180, y: 44,  width: 332, height: 290 }
+    clock:    { enabled: true,  x: 22,   y: 44,  width: 332, height: 214 },
+    system:   { enabled: true,  x: 22,   y: 266, width: 332, height: 220 },
+    stocks:   { enabled: true,  x: 22,   y: 494, width: 332, height: 422 },
+    notes:    { enabled: false, x: 1180, y: 44,  width: 332, height: 290 },
+    pomodoro: { enabled: false, x: 820,  y: 44,  width: 310, height: 245 },
+    launcher: { enabled: false, x: 820,  y: 300, width: 332, height: 205 },
+    quote:    { enabled: false, x: 820,  y: 516, width: 340, height: 190 }
   },
   stickers: [
     {
@@ -109,6 +133,7 @@ function loadConfig() {
       if (Array.isArray(parsed.stickers)) merged.stickers = parsed.stickers;
       if (Array.isArray(parsed.stocks)) merged.stocks = parsed.stocks;
       if (Array.isArray(parsed.notes)) merged.notes = parsed.notes;
+      if (Array.isArray(parsed.shortcuts)) merged.shortcuts = parsed.shortcuts;
       return merged;
     }
   } catch (err) {
