@@ -29,10 +29,10 @@ const PEEK_SHORTCUT = 'Alt+W';
 const STUDIO_SHORTCUT = 'Alt+S';
 
 const WIDGET_META = {
-  clock:  { title: 'Horloge & Météo', minW: 260, minH: 150 },
-  stocks: { title: 'Bourse & Crypto', minW: 270, minH: 200 },
-  system: { title: 'Monitoring PC',   minW: 250, minH: 155 },
-  notes:  { title: 'Notes & To-Do',   minW: 250, minH: 200 }
+  clock:  { title: 'Horloge & Météo', minW: 220, minH: 130 },
+  stocks: { title: 'Bourse & Crypto', minW: 230, minH: 160 },
+  system: { title: 'Monitoring PC',   minW: 220, minH: 130 },
+  notes:  { title: 'Notes & To-Do',   minW: 220, minH: 160 }
 };
 
 function startPinHelper() {
@@ -102,10 +102,24 @@ function sendWindowsToDesktopBottom(targetWindows = null) {
   }
 }
 
+function getStoredWindowSize(win) {
+  for (const [name, w] of windows.entries()) {
+    if (w === win && config.widgets[name]) {
+      return { width: config.widgets[name].width, height: config.widgets[name].height };
+    }
+  }
+  for (const [id, w] of stickerWindows.entries()) {
+    if (w === win) {
+      const stk = (config.stickers || []).find((s) => s.id === id);
+      if (stk) return { width: stk.width, height: stk.height };
+    }
+  }
+  const b = win.getBounds();
+  return { width: b.width, height: b.height };
+}
+
 // Workaround for Windows 11 + Electron transparent frameless WM_NCACTIVATE bug:
-// When a transparent frameless window loses focus / deactivates on Windows 11,
-// Windows DWM can paint a fallback white classic titlebar over the top edge.
-// A synchronous 1px setBounds nudge forces Chromium/DWM to re-composite the clean transparent surface.
+// Only needed after a focusable window (Studio or widget text input) blurs; restores exact stored size (zero DPI drift).
 function refreshTransparentSurfaces() {
   if (process.platform !== 'win32') return;
   isRefreshingSurface = true;
@@ -113,8 +127,9 @@ function refreshTransparentSurfaces() {
     for (const win of getAllDesktopWindows()) {
       if (!win || win.isDestroyed() || !win.isVisible()) continue;
       const b = win.getBounds();
-      win.setBounds({ x: b.x, y: b.y, width: b.width + 1, height: b.height });
-      win.setBounds(b);
+      const sz = getStoredWindowSize(win);
+      win.setBounds({ x: b.x, y: b.y, width: sz.width + 1, height: sz.height });
+      win.setBounds({ x: b.x, y: b.y, width: sz.width, height: sz.height });
     }
   } catch {
     // ignore during shutdown
@@ -663,12 +678,12 @@ ipcMain.handle('reset-positions', () => {
   return getClientState();
 });
 
-const resizeSaveTimers = new Map();
 const dragSessions = new Map();
+const resizeSessions = new Map();
 
-function persistWindowBounds(win) {
+function persistWindowBounds(win, explicitBounds = null) {
   if (!win || win.isDestroyed()) return;
-  const b = win.getBounds();
+  const b = explicitBounds || win.getBounds();
   for (const [name, w] of windows.entries()) {
     if (w === win && config.widgets[name]) {
       config.widgets[name] = { ...config.widgets[name], x: b.x, y: b.y, width: b.width, height: b.height };
@@ -692,8 +707,9 @@ ipcMain.handle('drag-start', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
   const b = win.getBounds();
+  const sz = getStoredWindowSize(win);
   const cur = screen.getCursorScreenPoint();
-  dragSessions.set(win.id, { winX: b.x, winY: b.y, curX: cur.x, curY: cur.y, width: b.width, height: b.height });
+  dragSessions.set(win.id, { winX: b.x, winY: b.y, width: sz.width, height: sz.height, curX: cur.x, curY: cur.y });
   return true;
 });
 
@@ -710,15 +726,77 @@ ipcMain.handle('drag-step', (event) => {
     minSize[0] || 70,
     minSize[1] || 70
   );
-  win.setPosition(next.x, next.y);
+  // IMPORTANT: Always use setBounds with FIXED width & height — win.setPosition() grows +1px/frame on Windows fractional DPI (125%/150%)!
+  isRefreshingSurface = true;
+  try {
+    win.setBounds({ x: next.x, y: next.y, width: s.width, height: s.height });
+  } finally {
+    isRefreshingSurface = false;
+  }
   return true;
 });
 
 ipcMain.handle('drag-end', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
+  const s = dragSessions.get(win.id);
   dragSessions.delete(win.id);
-  persistWindowBounds(win);
+  const b = win.getBounds();
+  persistWindowBounds(win, s ? { x: b.x, y: b.y, width: s.width, height: s.height } : b);
+  return true;
+});
+
+ipcMain.handle('resize-start', (event) => {
+  if (config.locked) return false;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const b = win.getBounds();
+  const sz = getStoredWindowSize(win);
+  const cur = screen.getCursorScreenPoint();
+  const minSize = win.getMinimumSize();
+  resizeSessions.set(win.id, {
+    winX: b.x,
+    winY: b.y,
+    startW: sz.width,
+    startH: sz.height,
+    curX: cur.x,
+    curY: cur.y,
+    minW: minSize[0] || 60,
+    minH: minSize[1] || 60
+  });
+  return true;
+});
+
+ipcMain.handle('resize-step', (event) => {
+  if (config.locked) return false;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const s = resizeSessions.get(win.id);
+  if (!s) return false;
+  const cur = screen.getCursorScreenPoint();
+  const display = screen.getPrimaryDisplay().bounds;
+  const maxW = Math.max(s.minW, display.x + display.width - s.winX);
+  const maxH = Math.max(s.minH, display.y + display.height - s.winY);
+  const nextW = Math.round(Math.max(s.minW, Math.min(maxW, s.startW + (cur.x - s.curX))));
+  const nextH = Math.round(Math.max(s.minH, Math.min(maxH, s.startH + (cur.y - s.curY))));
+  isRefreshingSurface = true;
+  try {
+    win.setBounds({ x: s.winX, y: s.winY, width: nextW, height: nextH });
+  } finally {
+    isRefreshingSurface = false;
+  }
+  s.lastW = nextW;
+  s.lastH = nextH;
+  return true;
+});
+
+ipcMain.handle('resize-end', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const s = resizeSessions.get(win.id);
+  resizeSessions.delete(win.id);
+  const b = win.getBounds();
+  persistWindowBounds(win, s && s.lastW ? { x: s.winX, y: s.winY, width: s.lastW, height: s.lastH } : b);
   return true;
 });
 
@@ -733,32 +811,6 @@ ipcMain.handle('set-input-focus', (event, enabled) => {
     win.setFocusable(false);
     scheduleSurfaceRefresh();
   }
-  return true;
-});
-
-ipcMain.handle('resize-self', (event, { width, height }) => {
-  if (config.locked) return false;
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return false;
-  const cur = win.getBounds();
-  const minSize = win.getMinimumSize();
-  const nextBounds = clampBounds(
-    { x: cur.x, y: cur.y, width: Math.round(width), height: Math.round(height) },
-    minSize[0] || 70,
-    minSize[1] || 70
-  );
-  win.setBounds(nextBounds);
-
-  // Persist resized bounds explicitly (on Windows, setBounds with resizable:false may not emit 'resized')
-  const winId = win.id;
-  clearTimeout(resizeSaveTimers.get(winId));
-  resizeSaveTimers.set(
-    winId,
-    setTimeout(() => {
-      resizeSaveTimers.delete(winId);
-      persistWindowBounds(win);
-    }, 250)
-  );
   return true;
 });
 

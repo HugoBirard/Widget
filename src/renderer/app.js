@@ -12,7 +12,9 @@ const api = window.widgetAPI || {
   toggleEditMode: async () => api.getConfig(),
   togglePeekMode: async () => api.getConfig(),
   resetPositions: async () => api.getConfig(),
-  resizeSelf: async () => false,
+  resizeStart: async () => false,
+  resizeStep: async () => false,
+  resizeEnd: async () => false,
   dragStart: async () => false,
   dragStep: async () => false,
   dragEnd: async () => false,
@@ -211,28 +213,35 @@ function bindCommonEditActions(container) {
   container.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || state.locked) return;
 
-    // 1. Bottom-right resize grip
+    // 1. Bottom-right resize grip (DPI-exact in main process via screen.getCursorScreenPoint)
     const grip = e.target.closest('[data-role="resize-grip"]');
     if (grip) {
       e.preventDefault();
       try { grip.setPointerCapture(e.pointerId); } catch {}
-      const startX = e.screenX;
-      const startY = e.screenY;
-      const startW = window.outerWidth;
-      const startH = window.outerHeight;
-
-      const onMove = (mv) => {
-        api.resizeSelf(startW + (mv.screenX - startX), startH + (mv.screenY - startY));
+      api.resizeStart();
+      let rafId = null;
+      const onMove = () => {
+        if (rafId) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          api.resizeStep();
+        });
       };
       const onUp = () => {
+        if (rafId) cancelAnimationFrame(rafId);
         try { grip.releasePointerCapture(e.pointerId); } catch {}
+        grip.removeEventListener('pointermove', onMove);
+        grip.removeEventListener('pointerup', onUp);
+        grip.removeEventListener('pointercancel', onUp);
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
+        api.resizeEnd();
       };
+      grip.addEventListener('pointermove', onMove);
+      grip.addEventListener('pointerup', onUp);
+      grip.addEventListener('pointercancel', onUp);
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
       return;
     }
 
@@ -255,14 +264,18 @@ function bindCommonEditActions(container) {
     const onUp = () => {
       if (rafId) cancelAnimationFrame(rafId);
       try { dragHandle.releasePointerCapture(e.pointerId); } catch {}
+      dragHandle.removeEventListener('pointermove', onMove);
+      dragHandle.removeEventListener('pointerup', onUp);
+      dragHandle.removeEventListener('pointercancel', onUp);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
       api.dragEnd();
     };
+    dragHandle.addEventListener('pointermove', onMove);
+    dragHandle.addEventListener('pointerup', onUp);
+    dragHandle.addEventListener('pointercancel', onUp);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
   });
 }
 
