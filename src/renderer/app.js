@@ -49,6 +49,12 @@ const api = window.widgetAPI || {
   },
   getSystem: async () => (await fetch('/api/system')).json(),
   hideWidget: async () => false,
+  toggleModule: async (name, enabled) => {
+    if (name === 'widgets' || name === 'stickers') {
+      return api.updateConfig({ modules: { [name]: Boolean(enabled) } });
+    }
+    return api.getConfig();
+  },
   openExternal: async (url) => {
     if (/^https?:\/\//i.test(String(url || ''))) window.open(url, '_blank', 'noopener');
     return true;

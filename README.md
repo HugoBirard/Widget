@@ -67,5 +67,5 @@ Widget/
 ```bash
 npm install
 npm start       # Mode Desktop Electron (Windows / Linux / macOS)
-npm run web     # Mode Dashboard Web universel (http://localhost:4310)
+npm run web     # Mode Dashboard Web universel (http://localhost:4173)
 ```
