@@ -286,11 +286,24 @@ function createStickerWindow(sticker) {
   return win;
 }
 
+function bringStudioToFront() {
+  if (!studioWin || studioWin.isDestroyed()) return;
+  if (studioWin.isMinimized()) studioWin.restore();
+  studioWin.setAlwaysOnTop(true, 'screen-saver');
+  studioWin.show();
+  studioWin.moveTop();
+  studioWin.focus();
+  setTimeout(() => {
+    if (studioWin && !studioWin.isDestroyed()) {
+      studioWin.setAlwaysOnTop(false);
+    }
+  }, 220);
+}
+
 function openStudioWindow(tab = 'style') {
   if (studioWin && !studioWin.isDestroyed()) {
-    studioWin.show();
-    studioWin.focus();
     studioWin.webContents.send('config-updated', getClientState());
+    bringStudioToFront();
     return;
   }
 
@@ -320,13 +333,7 @@ function openStudioWindow(tab = 'style') {
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
   studioWin.loadFile(htmlPath, { query: { studio: '1', tab } });
   studioWin.once('ready-to-show', () => {
-    if (!studioWin || studioWin.isDestroyed()) return;
-    studioWin.setAlwaysOnTop(true);
-    studioWin.show();
-    studioWin.focus();
-    setTimeout(() => {
-      if (studioWin && !studioWin.isDestroyed()) studioWin.setAlwaysOnTop(false);
-    }, 150);
+    bringStudioToFront();
   });
   studioWin.on('closed', () => {
     studioWin = null;
@@ -369,7 +376,8 @@ function applyZOrder() {
   }
   if (!peekMode && config.locked) {
     sendWindowsToDesktopBottom();
-    setTimeout(() => sendWindowsToDesktopBottom(), 80);
+    setTimeout(() => sendWindowsToDesktopBottom(), 120);
+    setTimeout(() => sendWindowsToDesktopBottom(), 350);
   }
 }
 

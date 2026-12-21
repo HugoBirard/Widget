@@ -21,7 +21,8 @@ public class DesktopPinApi {
     [DllImport("user32.dll", SetLastError = true)]
     public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
-    public static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+    public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+    public static readonly IntPtr HWND_BOTTOM    = new IntPtr(1);
     public const int GWL_EXSTYLE      = -20;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_APPWINDOW  = 0x00040000;
@@ -38,17 +39,18 @@ public class DesktopPinApi {
         int nextEx = (ex | WS_EX_TOOLWINDOW) & (~WS_EX_APPWINDOW);
         if (nextEx != ex) {
             SetWindowLong(hwnd, GWL_EXSTYLE, nextEx);
-            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        } else {
-            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+        // Always strip WS_EX_TOPMOST first, then push strictly behind all normal windows
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        SetWindowPos(hwnd, HWND_BOTTOM,    0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     public static void SendToBottom(long rawHandle) {
         IntPtr hwnd = new IntPtr(rawHandle);
-        if (hwnd != IntPtr.Zero && IsWindow(hwnd)) {
-            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+        // Always strip WS_EX_TOPMOST first so window leaves the topmost band completely
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_BOTTOM,    0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 "@
