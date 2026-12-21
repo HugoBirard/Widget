@@ -186,6 +186,7 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
     hasShadow: false,
     thickFrame: false,
     resizable: false,
+    focusable: false,
     movable: !config.locked,
     minimizable: false,
     maximizable: false,
@@ -403,8 +404,12 @@ function openStudioWindow(tab = 'stickers') {
   studioWin.once('ready-to-show', () => {
     bringStudioToFront();
   });
+  studioWin.on('blur', () => {
+    scheduleSurfaceRefresh();
+  });
   studioWin.on('closed', () => {
     studioWin = null;
+    scheduleSurfaceRefresh();
   });
 }
 
@@ -413,6 +418,7 @@ function broadcastConfig() {
   for (const win of windows.values()) {
     if (!win.isDestroyed()) {
       win.setMovable(!config.locked);
+      if (config.locked) win.setFocusable(false);
       win.webContents.send('config-updated', payload);
     }
   }
@@ -421,6 +427,7 @@ function broadcastConfig() {
       // Strictly click-through unless in Edit Mode (same personalization mode as widgets)
       win.setIgnoreMouseEvents(Boolean(config.locked));
       win.setMovable(!config.locked);
+      win.setFocusable(false);
       win.webContents.send('config-updated', payload);
     }
   }
@@ -657,6 +664,77 @@ ipcMain.handle('reset-positions', () => {
 });
 
 const resizeSaveTimers = new Map();
+const dragSessions = new Map();
+
+function persistWindowBounds(win) {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getBounds();
+  for (const [name, w] of windows.entries()) {
+    if (w === win && config.widgets[name]) {
+      config.widgets[name] = { ...config.widgets[name], x: b.x, y: b.y, width: b.width, height: b.height };
+      saveConfig(config);
+      return;
+    }
+  }
+  for (const [id, w] of stickerWindows.entries()) {
+    if (w === win) {
+      config.stickers = (config.stickers || []).map((s) =>
+        s.id === id ? { ...s, x: b.x, y: b.y, width: b.width, height: b.height } : s
+      );
+      saveConfig(config);
+      return;
+    }
+  }
+}
+
+ipcMain.handle('drag-start', (event) => {
+  if (config.locked) return false;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const b = win.getBounds();
+  const cur = screen.getCursorScreenPoint();
+  dragSessions.set(win.id, { winX: b.x, winY: b.y, curX: cur.x, curY: cur.y, width: b.width, height: b.height });
+  return true;
+});
+
+ipcMain.handle('drag-step', (event) => {
+  if (config.locked) return false;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  const s = dragSessions.get(win.id);
+  if (!s) return false;
+  const cur = screen.getCursorScreenPoint();
+  const minSize = win.getMinimumSize();
+  const next = clampBounds(
+    { x: s.winX + (cur.x - s.curX), y: s.winY + (cur.y - s.curY), width: s.width, height: s.height },
+    minSize[0] || 70,
+    minSize[1] || 70
+  );
+  win.setPosition(next.x, next.y);
+  return true;
+});
+
+ipcMain.handle('drag-end', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  dragSessions.delete(win.id);
+  persistWindowBounds(win);
+  return true;
+});
+
+ipcMain.handle('set-input-focus', (event, enabled) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  if (enabled) {
+    win.setFocusable(true);
+    win.focus();
+  } else {
+    win.blur();
+    win.setFocusable(false);
+    scheduleSurfaceRefresh();
+  }
+  return true;
+});
 
 ipcMain.handle('resize-self', (event, { width, height }) => {
   if (config.locked) return false;
@@ -678,24 +756,7 @@ ipcMain.handle('resize-self', (event, { width, height }) => {
     winId,
     setTimeout(() => {
       resizeSaveTimers.delete(winId);
-      if (win.isDestroyed()) return;
-      const b = win.getBounds();
-      for (const [name, w] of windows.entries()) {
-        if (w === win && config.widgets[name]) {
-          config.widgets[name] = { ...config.widgets[name], x: b.x, y: b.y, width: b.width, height: b.height };
-          saveConfig(config);
-          return;
-        }
-      }
-      for (const [id, w] of stickerWindows.entries()) {
-        if (w === win) {
-          config.stickers = (config.stickers || []).map((s) =>
-            s.id === id ? { ...s, x: b.x, y: b.y, width: b.width, height: b.height } : s
-          );
-          saveConfig(config);
-          return;
-        }
-      }
+      persistWindowBounds(win);
     }, 250)
   );
   return true;

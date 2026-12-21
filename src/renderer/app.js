@@ -13,6 +13,10 @@ const api = window.widgetAPI || {
   togglePeekMode: async () => api.getConfig(),
   resetPositions: async () => api.getConfig(),
   resizeSelf: async () => false,
+  dragStart: async () => false,
+  dragStep: async () => false,
+  dragEnd: async () => false,
+  setInputFocus: async () => false,
   openStudio: async () => { window.location.search = '?studio=1'; },
   pickStickerImage: async () => null,
   addSticker: async (sticker) =>
@@ -184,25 +188,81 @@ function bindCommonEditActions(container) {
     }
   });
 
-  // Smooth custom resize via bottom-right grip (zero OS thickFrame border lines!)
+  // Allow keyboard typing ONLY while an <input>/<textarea> is active (keeps window WS_EX_NOACTIVATE otherwise!)
   container.addEventListener('mousedown', (e) => {
-    const grip = e.target.closest('[data-role="resize-grip"]');
-    if (!grip || state.locked) return;
-    e.preventDefault();
-    const startX = e.screenX;
-    const startY = e.screenY;
-    const startW = window.outerWidth;
-    const startH = window.outerHeight;
+    const field = e.target.closest('input, textarea');
+    if (field && api.setInputFocus) {
+      api.setInputFocus(true);
+      setTimeout(() => field.focus(), 10);
+    }
+  });
+  container.addEventListener('focusout', (e) => {
+    const field = e.target.closest('input, textarea');
+    if (field && api.setInputFocus) {
+      setTimeout(() => {
+        if (!document.activeElement || !document.activeElement.matches('input, textarea')) {
+          api.setInputFocus(false);
+        }
+      }, 60);
+    }
+  });
 
-    const onMove = (mv) => {
-      api.resizeSelf(startW + (mv.screenX - startX), startH + (mv.screenY - startY));
+  // Custom DPI-exact drag & resize in Edit Mode (works with focusable:false -> ZERO Windows 11 titlebar/border artifacts!)
+  container.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || state.locked) return;
+
+    // 1. Bottom-right resize grip
+    const grip = e.target.closest('[data-role="resize-grip"]');
+    if (grip) {
+      e.preventDefault();
+      try { grip.setPointerCapture(e.pointerId); } catch {}
+      const startX = e.screenX;
+      const startY = e.screenY;
+      const startW = window.outerWidth;
+      const startH = window.outerHeight;
+
+      const onMove = (mv) => {
+        api.resizeSelf(startW + (mv.screenX - startX), startH + (mv.screenY - startY));
+      };
+      const onUp = () => {
+        try { grip.releasePointerCapture(e.pointerId); } catch {}
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      return;
+    }
+
+    // 2. Dragging via edit banner, widget header, or sticker body (skip interactive controls)
+    if (e.target.closest('button, input, textarea, a, [data-action]')) return;
+    const dragHandle = e.target.closest('.edit-banner, .widget-header, .sticker-wrapper');
+    if (!dragHandle) return;
+
+    e.preventDefault();
+    try { dragHandle.setPointerCapture(e.pointerId); } catch {}
+    api.dragStart();
+    let rafId = null;
+    const onMove = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        api.dragStep();
+      });
     };
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      if (rafId) cancelAnimationFrame(rafId);
+      try { dragHandle.releasePointerCapture(e.pointerId); } catch {}
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      api.dragEnd();
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   });
 }
 
@@ -308,7 +368,10 @@ function mountClockWidget(container) {
       form.classList.toggle('hidden');
       if (!form.classList.contains('hidden')) {
         input.value = state.city || '';
-        input.focus();
+        api.setInputFocus(true);
+        setTimeout(() => input.focus(), 20);
+      } else {
+        api.setInputFocus(false);
       }
     } else if (act === 'refresh') {
       loadWx(true);
@@ -322,6 +385,7 @@ function mountClockWidget(container) {
     const city = input.value.trim();
     if (!city) return;
     form.classList.add('hidden');
+    api.setInputFocus(false);
     state = await api.updateConfig({ city });
     loadWx(true);
   });
@@ -416,7 +480,12 @@ function mountStocksWidget(container) {
     const act = btn.dataset.action;
     if (act === 'toggle-add') {
       form.classList.toggle('hidden');
-      if (!form.classList.contains('hidden')) input.focus();
+      if (!form.classList.contains('hidden')) {
+        api.setInputFocus(true);
+        setTimeout(() => input.focus(), 20);
+      } else {
+        api.setInputFocus(false);
+      }
     } else if (act === 'refresh') {
       updatedEl.textContent = 'Actualisation...';
       loadStocks(true);
