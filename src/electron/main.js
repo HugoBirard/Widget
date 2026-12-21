@@ -18,6 +18,8 @@ let config = loadConfig();
 let peekMode = false;
 let tray = null;
 let pinHelper = null;
+let pinHelperReady = false;
+let pinReadyResolvers = [];
 let studioWin = null;
 let isRefreshingSurface = false;
 let surfaceRefreshTimer = null;
@@ -42,13 +44,34 @@ function startPinHelper() {
   if (process.platform !== 'win32' || pinHelper) return;
   const scriptPath = path.join(__dirname, 'win-desktop-pin.ps1');
   if (!fs.existsSync(scriptPath)) return;
+  pinHelperReady = false;
   pinHelper = spawn(
     'powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-    { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }
+    { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
   );
+  if (pinHelper.stdout) {
+    pinHelper.stdout.on('data', (chunk) => {
+      if (!pinHelperReady && String(chunk).includes('READY')) {
+        pinHelperReady = true;
+        const list = pinReadyResolvers.splice(0);
+        for (const fn of list) fn();
+      }
+    });
+  }
   pinHelper.on('exit', () => {
     pinHelper = null;
+    pinHelperReady = false;
+  });
+}
+
+function waitForPinHelper(timeoutMs = 1800) {
+  if (process.platform !== 'win32' || pinHelperReady) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    pinReadyResolvers.push(finish);
+    setTimeout(finish, timeoutMs);
   });
 }
 
@@ -227,6 +250,13 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
 
   const win = new BrowserWindow(winOptions);
 
+  // CRITICAL FOR WINDOWS 11 VIRTUAL DESKTOPS:
+  // Apply WS_EX_TOOLWINDOW & strip WS_EX_APPWINDOW BEFORE the window is ever shown,
+  // so Windows 11 pins every widget & sticker globally to ALL virtual desktops and never adds it to the dock!
+  if (process.platform === 'win32') {
+    writePinCommand('prep', [win]);
+  }
+
   if (process.platform === 'darwin' || process.platform === 'linux') {
     try {
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
@@ -240,14 +270,20 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, onBo
 
   win.once('ready-to-show', () => {
     if (!config.gameMode) {
-      win.showInactive();
-      pinWindowsToDesktop([win]);
-      if (peekMode) {
-        win.setAlwaysOnTop(true, 'screen-saver');
-        win.moveTop();
-      } else if (config.locked) {
-        setTimeout(() => sendWindowsToDesktopBottom([win]), 120);
+      if (process.platform === 'win32') {
+        writePinCommand('prep', [win]);
       }
+      setTimeout(() => {
+        if (win.isDestroyed() || config.gameMode) return;
+        win.showInactive();
+        pinWindowsToDesktop([win]);
+        if (peekMode || !config.locked) {
+          win.setAlwaysOnTop(true, peekMode ? 'screen-saver' : 'floating');
+          win.moveTop();
+        } else {
+          setTimeout(() => sendWindowsToDesktopBottom([win]), 120);
+        }
+      }, process.platform === 'win32' ? 60 : 0);
     }
   });
 
@@ -998,9 +1034,11 @@ app.whenReady().then(() => {
   });
 
   const startDelay = process.platform === 'linux' ? 300 : 0;
-  setTimeout(() => {
-    syncWindows();
-  }, startDelay);
+  waitForPinHelper().then(() => {
+    setTimeout(() => {
+      syncWindows();
+    }, startDelay);
+  });
 });
 
 app.on('will-quit', () => {

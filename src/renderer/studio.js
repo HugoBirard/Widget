@@ -802,7 +802,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       if (parts[0] === 'widget') {
         state = await api.updateConfig({ widgets: { [parts[1]]: { enabled: el.checked } } });
       } else if (parts[0] === 'display') {
-        state = await api.updateConfig({ display: { [parts[1]]: { [parts[2]]: el.checked } } });
+        // Also auto-enable the widget if the user toggles one of its display options ON while it was off!
+        const patch = { display: { [parts[1]]: { [parts[2]]: el.checked } } };
+        if (el.checked && state.widgets?.[parts[1]] && !state.widgets[parts[1]].enabled) {
+          patch.widgets = { [parts[1]]: { enabled: true } };
+        }
+        state = await api.updateConfig(patch);
       }
       render();
       return;

@@ -169,6 +169,7 @@ function getWeatherSvg(label = '', emoji = '') {
 
 const ICONS = {
   pin: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`,
+  edit: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
   refresh: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
   plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
   close: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`
@@ -943,9 +944,9 @@ function mountQuoteWidget(container) {
       <section class="widget-card" data-widget="quote">
         ${editBannerHtml()}
         <div class="widget-header">
-          <div class="widget-title"><span class="status-dot"></span>Objectif & Focus</div>
+          <div class="widget-title"><span class="status-dot"></span>Objectif & Citation</div>
           <div class="widget-actions">
-            <button class="icon-btn" data-action="edit-goal" title="Modifier l'objectif">${ICONS.pin}</button>
+            <button class="icon-btn" data-action="edit-goal" title="Modifier l'objectif">${ICONS.edit}</button>
             <button class="icon-btn" data-action="next-quote" title="Nouvelle citation">${ICONS.refresh}</button>
             ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
           </div>

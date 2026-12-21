@@ -1,6 +1,6 @@
 # Persistent ultra-lightweight Win32/DWM desktop helper for Electron on Windows
-# - Strips WS_EX_APPWINDOW & WS_EX_TOPMOST
-# - Sets WS_EX_TOOLWINDOW (all virtual desktops, hidden from Alt+Tab / Win+Tab / Taskbar)
+# - Sets WS_EX_TOOLWINDOW & strips WS_EX_APPWINDOW BEFORE ShowWindow so every widget & sticker
+#   is pinned globally to ALL Windows 11 Virtual Desktops and hidden from Dock/Taskbar/Alt+Tab
 # - Explicitly disables Windows 11 DWM border lines & DWM frame rounding (DWMWA_BORDER_COLOR = NONE)
 # - Event-driven only (zero polling -> zero cursor flicker)
 Add-Type @"
@@ -13,6 +13,12 @@ public class DesktopPinApi {
 
     [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -28,6 +34,7 @@ public class DesktopPinApi {
     public const int GWL_EXSTYLE      = -20;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_APPWINDOW  = 0x00040000;
+    public const int WS_EX_NOACTIVATE = 0x08000000;
 
     public const uint SWP_NOSIZE       = 0x0001;
     public const uint SWP_NOMOVE       = 0x0002;
@@ -48,16 +55,37 @@ public class DesktopPinApi {
         } catch {}
     }
 
+    // Call BEFORE ShowWindow so Windows 11 VirtualDesktopManager registers the window as global across ALL virtual desktops!
+    public static void PrepHidden(long rawHandle) {
+        IntPtr hwnd = new IntPtr(rawHandle);
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+        DisableDwmBorder(hwnd);
+        int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
+        int nextEx = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & (~WS_EX_APPWINDOW);
+        if (nextEx != ex) {
+            SetWindowLong(hwnd, GWL_EXSTYLE, nextEx);
+        }
+    }
+
     public static void PinToDesktop(long rawHandle) {
         IntPtr hwnd = new IntPtr(rawHandle);
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
         DisableDwmBorder(hwnd);
         int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
+        bool hadTool = (ex & WS_EX_TOOLWINDOW) != 0;
         int nextEx = (ex | WS_EX_TOOLWINDOW) & (~WS_EX_APPWINDOW);
         uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         if (nextEx != ex) {
-            SetWindowLong(hwnd, GWL_EXSTYLE, nextEx);
-            flags |= SWP_FRAMECHANGED;
+            // If window was already shown without WS_EX_TOOLWINDOW, hide -> set style -> re-show
+            // so Windows 11 pins it to ALL virtual desktops instead of trapping it on one!
+            if (IsWindowVisible(hwnd) && !hadTool) {
+                ShowWindow(hwnd, 0); // SW_HIDE
+                SetWindowLong(hwnd, GWL_EXSTYLE, nextEx);
+                ShowWindow(hwnd, 4); // SW_SHOWNOACTIVATE
+            } else {
+                SetWindowLong(hwnd, GWL_EXSTYLE, nextEx);
+                flags |= SWP_FRAMECHANGED;
+            }
         }
         SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
         SetWindowPos(hwnd, HWND_BOTTOM,    0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -73,10 +101,21 @@ public class DesktopPinApi {
 }
 "@
 
+[Console]::Out.WriteLine('READY')
+[Console]::Out.Flush()
+
 while ($true) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line -or $line -eq 'exit') { break }
-    if ($line.StartsWith('pin ')) {
+    if ($line.StartsWith('prep ')) {
+        $ids = $line.Substring(5).Split(',', [System.StringSplitOptions]::RemoveEmptyEntries)
+        foreach ($id in $ids) {
+            $parsed = 0L
+            if ([long]::TryParse($id.Trim(), [ref]$parsed)) {
+                [DesktopPinApi]::PrepHidden($parsed)
+            }
+        }
+    } elseif ($line.StartsWith('pin ')) {
         $ids = $line.Substring(4).Split(',', [System.StringSplitOptions]::RemoveEmptyEntries)
         foreach ($id in $ids) {
             $parsed = 0L
