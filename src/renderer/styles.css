@@ -1025,3 +1025,50 @@ body.studio-mode {
 
 .stk-detail-actions { margin-top: auto; padding-top: 8px; display: flex; gap: 8px; }
 .pill-btn.wide { width: 100%; padding: 10px 14px; font-size: 12.5px; }
+
+
+/* Independent 3-module control card in Studio sidebar */
+.studio-modules-box {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(137, 180, 250, 0.16);
+  border-radius: 14px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.studio-modules-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+.mod-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+.mod-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.mod-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  transition: background 0.2s, box-shadow 0.2s;
+}
+.mod-dot.on {
+  background: #00ff99;
+  box-shadow: 0 0 8px rgba(0, 255, 153, 0.65);
+}

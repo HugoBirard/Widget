@@ -101,15 +101,36 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       }
     }
 
+    const mods = state.modules || { widgets: true, stickers: true };
+    const visOn = state.visualMode !== 'windows';
+
     root.innerHTML = `
       <div class="studio-shell">
         <aside class="studio-sidebar">
           <div class="studio-brand">
             <span class="status-dot"></span>
             <div>
-              <div class="studio-brand-title">Widget Studio</div>
-              <div class="studio-brand-sub">Hyprland · Multi-OS</div>
+              <div class="studio-brand-title">Hypr Studio</div>
+              <div class="studio-brand-sub">Visuel · Widgets · Stickers</div>
             </div>
+          </div>
+
+          <div class="studio-modules-box">
+            <div class="studio-modules-title">3 Modules indépendants</div>
+            ${state.visualAvailable ? `
+              <label class="mod-row">
+                <span class="mod-name"><span class="mod-dot ${visOn ? 'on' : ''}"></span>Visuel Fedora</span>
+                <input type="checkbox" class="pro-switch" ${visOn ? 'checked' : ''} data-module-toggle="visuel" />
+              </label>
+            ` : ''}
+            <label class="mod-row">
+              <span class="mod-name"><span class="mod-dot ${mods.widgets !== false ? 'on' : ''}"></span>Widgets</span>
+              <input type="checkbox" class="pro-switch" ${mods.widgets !== false ? 'checked' : ''} data-module-toggle="widgets" />
+            </label>
+            <label class="mod-row">
+              <span class="mod-name"><span class="mod-dot ${mods.stickers !== false ? 'on' : ''}"></span>Stickers</span>
+              <input type="checkbox" class="pro-switch" ${mods.stickers !== false ? 'checked' : ''} data-module-toggle="stickers" />
+            </label>
           </div>
 
           <nav class="studio-nav">
@@ -117,7 +138,8 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
               <span>Style & Forme</span>
             </button>
             <button class="studio-tab ${activeTab === 'display' ? 'active' : ''}" data-tab="display">
-              <span>Affichage</span>
+              <span>Widgets</span>
+              <span class="tab-count">${Object.values(state.widgets || {}).filter((w) => w && w.enabled).length}</span>
             </button>
             <button class="studio-tab ${activeTab === 'stickers' ? 'active' : ''}" data-tab="stickers">
               <span>Stickers</span>
@@ -797,6 +819,11 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   // Change & live slider inputs
   root.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.dataset.moduleToggle && typeof api.toggleModule === 'function') {
+      state = await api.toggleModule(el.dataset.moduleToggle, el.checked);
+      render();
+      return;
+    }
     if (el.dataset.toggleKey) {
       const parts = el.dataset.toggleKey.split('.');
       if (parts[0] === 'widget') {

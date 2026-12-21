@@ -23,6 +23,10 @@ const DEFAULT_CONFIG = {
   theme: 'dark', // 'dark' | 'light'
   locked: true,  // Locked by default: movable only in Edit Mode
   gameMode: false,
+  modules: {
+    widgets: true,   // Module Widgets (Horloge, Bourse, Système, Notes, Pomodoro, Raccourcis, Citation)
+    stickers: true   // Module Stickers décoratifs (vectoriels, GIF/images, texte néon)
+  },
   city: 'Paris',
   stocks: ['NVDA', 'AAPL', 'MSFT', '^GSPC', '^FCHI', 'BTC-USD'],
   notes: [

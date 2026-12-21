@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   getWeather: (city, force = false) => ipcRenderer.invoke('get-weather', { city, force }),
   getSystem: () => ipcRenderer.invoke('get-system'),
   hideWidget: (name) => ipcRenderer.invoke('hide-widget', name),
+  toggleModule: (name, enabled) => ipcRenderer.invoke('toggle-module', { name, enabled }),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   onConfigUpdated: (callback) => {
     const listener = (_event, cfg) => callback(cfg);
