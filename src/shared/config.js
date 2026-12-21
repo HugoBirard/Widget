@@ -30,10 +30,10 @@ const DEFAULT_CONFIG = {
     { id: 'n2', text: 'Ajouter mes actions favorites', done: false }
   ],
   widgets: {
-    clock: { enabled: true, x: 36, y: 56, width: 320, height: 225 },
-    stocks: { enabled: true, x: 36, y: 298, width: 320, height: 370 },
-    system: { enabled: true, x: 374, y: 56, width: 290, height: 225 },
-    notes: { enabled: false, x: 374, y: 298, width: 290, height: 300 }
+    clock: { enabled: true, x: 24, y: 44, width: 326, height: 210 },
+    system: { enabled: true, x: 24, y: 266, width: 326, height: 205 },
+    stocks: { enabled: true, x: 24, y: 483, width: 326, height: 422 },
+    notes: { enabled: false, x: 1180, y: 44, width: 326, height: 290 }
   }
 };
 

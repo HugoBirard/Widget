@@ -23,15 +23,8 @@ const WIDGET_META = {
 };
 
 function createTrayIcon() {
-  // Clean 16x16 Fedora Adwaita Blue rounded-grid SVG rendered via nativeImage
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect x="2" y="2" width="28" height="28" rx="8" fill="#3584e4"/>
-    <rect x="7" y="7" width="8" height="8" rx="2.5" fill="#ffffff"/>
-    <rect x="17" y="7" width="8" height="8" rx="2.5" fill="#ffffff" opacity="0.85"/>
-    <rect x="7" y="17" width="18" height="8" rx="2.5" fill="#ffffff" opacity="0.92"/>
-  </svg>`;
-  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-  const img = nativeImage.createFromDataURL(dataUrl);
+  const pngPath = path.join(__dirname, '..', 'renderer', 'assets', 'icon.png');
+  const img = nativeImage.createFromPath(pngPath);
   return img.resize({ width: 16, height: 16 });
 }
 

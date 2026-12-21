@@ -20,7 +20,8 @@
     "cross-platform",
     "electron"
   ],
-  "author": "HugoBirard",
+  "author": "HugoBirard <HugoBirard@users.noreply.github.com>",
+  "homepage": "https://github.com/HugoBirard/Widget",
   "license": "MIT",
   "devDependencies": {
     "electron": "^35.0.0",
@@ -29,18 +30,25 @@
   "build": {
     "appId": "com.hugobirard.adwaitawidgets",
     "productName": "Adwaita Widgets",
+    "directories": {
+      "buildResources": "build"
+    },
     "files": [
       "src/**/*",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false,
       "target": [
         "nsis",
         "portable"
       ]
     },
     "linux": {
+      "icon": "build/icon.png",
       "category": "Utility",
+      "maintainer": "HugoBirard <HugoBirard@users.noreply.github.com>",
       "target": [
         "AppImage",
         "rpm",
@@ -48,7 +56,9 @@
       ]
     },
     "mac": {
+      "icon": "build/icon.png",
       "category": "public.app-category.utilities",
+      "identity": null,
       "target": [
         "dmg",
         "zip"

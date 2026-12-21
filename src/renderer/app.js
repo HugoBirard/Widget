@@ -83,6 +83,13 @@ function buildSparklineSvg(points, isUp) {
   </svg>`;
 }
 
+const ICONS = {
+  pin: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`,
+  refresh: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
+  plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  close: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`
+};
+
 /* ================= CLOCK & WEATHER WIDGET ================= */
 function mountClockWidget(container) {
   container.innerHTML = `
@@ -90,9 +97,9 @@ function mountClockWidget(container) {
       <div class="widget-header">
         <div class="widget-title"><span class="status-dot"></span>Horloge & Météo</div>
         <div class="widget-actions">
-          <button class="icon-btn" data-action="edit-city" title="Changer de ville">📍</button>
-          <button class="icon-btn" data-action="refresh" title="Actualiser">↻</button>
-          ${api.mode === 'electron' ? '<button class="icon-btn danger" data-action="close" title="Masquer">×</button>' : ''}
+          <button class="icon-btn" data-action="edit-city" title="Changer de ville">${ICONS.pin}</button>
+          <button class="icon-btn" data-action="refresh" title="Actualiser">${ICONS.refresh}</button>
+          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
         </div>
       </div>
       <form class="inline-form hidden" data-role="city-form">
@@ -193,9 +200,9 @@ function mountStocksWidget(container) {
       <div class="widget-header">
         <div class="widget-title"><span class="status-dot"></span>Bourse & Crypto</div>
         <div class="widget-actions">
-          <button class="icon-btn" data-action="toggle-add" title="Ajouter un ticker">+</button>
-          <button class="icon-btn" data-action="refresh" title="Actualiser">↻</button>
-          ${api.mode === 'electron' ? '<button class="icon-btn danger" data-action="close" title="Masquer">×</button>' : ''}
+          <button class="icon-btn" data-action="toggle-add" title="Ajouter un ticker">${ICONS.plus}</button>
+          <button class="icon-btn" data-action="refresh" title="Actualiser">${ICONS.refresh}</button>
+          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
         </div>
       </div>
       <form class="inline-form hidden" data-role="add-form">
@@ -296,7 +303,7 @@ function mountSystemWidget(container) {
       <div class="widget-header">
         <div class="widget-title"><span class="status-dot"></span>Système</div>
         <div class="widget-actions">
-          ${api.mode === 'electron' ? '<button class="icon-btn danger" data-action="close" title="Masquer">×</button>' : ''}
+          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
         </div>
       </div>
       <div class="sys-os-pill" data-role="os">Chargement...</div>
@@ -360,7 +367,7 @@ function mountNotesWidget(container) {
       <div class="widget-header">
         <div class="widget-title"><span class="status-dot"></span>Notes & To-Do</div>
         <div class="widget-actions">
-          ${api.mode === 'electron' ? '<button class="icon-btn danger" data-action="close" title="Masquer">×</button>' : ''}
+          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
         </div>
       </div>
       <form class="inline-form" data-role="note-form">
