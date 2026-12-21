@@ -746,6 +746,15 @@ ipcMain.handle('drag-end', (event) => {
   return true;
 });
 
+function getWindowMinSize(win) {
+  for (const [name, w] of windows.entries()) {
+    if (w === win && WIDGET_META[name]) {
+      return { minW: WIDGET_META[name].minW, minH: WIDGET_META[name].minH };
+    }
+  }
+  return { minW: 60, minH: 60 };
+}
+
 ipcMain.handle('resize-start', (event) => {
   if (config.locked) return false;
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -753,7 +762,9 @@ ipcMain.handle('resize-start', (event) => {
   const b = win.getBounds();
   const sz = getStoredWindowSize(win);
   const cur = screen.getCursorScreenPoint();
-  const minSize = win.getMinimumSize();
+  const { minW, minH } = getWindowMinSize(win);
+  // Reset Electron's internal minimum size (on Windows, resizable:false can lock getMinimumSize() to the current size!)
+  win.setMinimumSize(minW, minH);
   resizeSessions.set(win.id, {
     winX: b.x,
     winY: b.y,
@@ -761,8 +772,8 @@ ipcMain.handle('resize-start', (event) => {
     startH: sz.height,
     curX: cur.x,
     curY: cur.y,
-    minW: minSize[0] || 60,
-    minH: minSize[1] || 60
+    minW,
+    minH
   });
   return true;
 });

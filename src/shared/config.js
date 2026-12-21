@@ -103,7 +103,7 @@ function deepMerge(target, source) {
 function loadConfig() {
   try {
     if (fs.existsSync(CONFIG_PATH)) {
-      const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
+      const raw = fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^\uFEFF/, '');
       const parsed = JSON.parse(raw);
       const merged = deepMerge(DEFAULT_CONFIG, parsed);
       if (Array.isArray(parsed.stickers)) merged.stickers = parsed.stickers;
