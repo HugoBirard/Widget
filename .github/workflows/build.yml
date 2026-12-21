@@ -1,9 +1,7 @@
 name: Build Multi-OS Widgets
 
+# Manual trigger only (no automatic runs or notifications on git push)
 on:
-  push:
-    branches: [ main ]
-    tags: [ 'v*' ]
   workflow_dispatch:
 
 jobs:
