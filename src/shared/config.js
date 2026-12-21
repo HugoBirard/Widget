@@ -20,20 +20,20 @@ const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json');
 
 const DEFAULT_CONFIG = {
   theme: 'dark', // 'dark' | 'light'
-  locked: false,
+  locked: true,  // Verrouille par defaut : deplacement uniquement en Mode modification
   gameMode: false,
-  opacity: 0.9,
+  opacity: 0.92,
   city: 'Paris',
   stocks: ['NVDA', 'AAPL', 'MSFT', '^GSPC', '^FCHI', 'BTC-USD'],
   notes: [
-    { id: 'n1', text: 'Bienvenue sur Adwaita Widgets', done: true },
+    { id: 'n1', text: 'Bienvenue sur Hypr / Adwaita Widgets', done: true },
     { id: 'n2', text: 'Ajouter mes actions favorites', done: false }
   ],
   widgets: {
-    clock: { enabled: true, x: 24, y: 44, width: 326, height: 210 },
-    system: { enabled: true, x: 24, y: 266, width: 326, height: 205 },
-    stocks: { enabled: true, x: 24, y: 483, width: 326, height: 422 },
-    notes: { enabled: false, x: 1180, y: 44, width: 326, height: 290 }
+    clock:  { enabled: true,  x: 22,   y: 44,  width: 332, height: 214 },
+    system: { enabled: true,  x: 22,   y: 268, width: 332, height: 204 },
+    stocks: { enabled: true,  x: 22,   y: 482, width: 332, height: 422 },
+    notes:  { enabled: false, x: 1180, y: 44,  width: 332, height: 290 }
   }
 };
 
@@ -42,7 +42,14 @@ function deepMerge(target, source) {
   if (!source || typeof source !== 'object') return result;
   for (const key of Object.keys(source)) {
     const val = source[key];
-    if (val && typeof val === 'object' && !Array.isArray(val) && target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) {
+    if (
+      val &&
+      typeof val === 'object' &&
+      !Array.isArray(val) &&
+      target[key] &&
+      typeof target[key] === 'object' &&
+      !Array.isArray(target[key])
+    ) {
       result[key] = deepMerge(target[key], val);
     } else if (val !== undefined) {
       result[key] = val;

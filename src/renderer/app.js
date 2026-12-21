@@ -1,4 +1,4 @@
-// Universal client for Adwaita Desktop Widgets (auto-detects Electron vs Web server)
+// Universal client for Hypr / Adwaita Desktop Widgets (Electron + Web server)
 const api = window.widgetAPI || {
   mode: 'web',
   platform: 'web',
@@ -9,6 +9,7 @@ const api = window.widgetAPI || {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch)
     })).json(),
+  toggleEditMode: async () => api.getConfig(),
   getStocks: async (symbols, force = false) => {
     const q = new URLSearchParams();
     if (symbols?.length) q.set('symbols', symbols.join(','));
@@ -27,14 +28,16 @@ const api = window.widgetAPI || {
 };
 
 const params = new URLSearchParams(window.location.search);
-const singleWidget = params.get('widget'); // 'clock' | 'stocks' | 'system' | 'notes' | null
+const singleWidget = params.get('widget');
 
 let state = null;
 const root = document.getElementById('root');
 
 function applyGlobalTheme(cfg) {
+  const locked = cfg.locked !== false;
   document.documentElement.setAttribute('data-theme', cfg.theme === 'light' ? 'light' : 'dark');
-  document.body.classList.toggle('locked', Boolean(cfg.locked));
+  document.body.classList.toggle('locked', locked);
+  document.body.classList.toggle('editing', !locked);
 }
 
 function escapeHtml(str) {
@@ -47,7 +50,7 @@ function escapeHtml(str) {
 
 function formatPrice(val, currencySymbol = '$') {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  const digits = val >= 1000 ? 0 : val >= 100 ? 2 : 2;
+  const digits = val >= 1000 ? 0 : 2;
   const formatted = val.toLocaleString('fr-FR', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits
@@ -65,22 +68,56 @@ function formatUptime(sec) {
   return `${h}h ${String(m).padStart(2, '0')}m`;
 }
 
+let sparkCounter = 0;
 function buildSparklineSvg(points, isUp) {
   if (!points || points.length < 2) {
-    return `<svg class="stock-spark" viewBox="0 0 58 24"><line x1="2" y1="12" x2="56" y2="12" stroke="currentColor" stroke-opacity="0.2" stroke-width="1.5"/></svg>`;
+    return `<svg class="stock-spark" viewBox="0 0 64 26"><line x1="2" y1="13" x2="62" y2="13" stroke="currentColor" stroke-opacity="0.2" stroke-width="1.5"/></svg>`;
   }
   const min = Math.min(...points);
   const max = Math.max(...points);
   const range = max - min || 1;
   const coords = points.map((p, i) => {
-    const x = 2 + (i / (points.length - 1)) * 54;
-    const y = 21 - ((p - min) / range) * 18;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
+    const x = 2 + (i / (points.length - 1)) * 60;
+    const y = 22 - ((p - min) / range) * 18;
+    return [x.toFixed(1), y.toFixed(1)];
   });
-  const color = isUp ? 'var(--green)' : 'var(--red)';
-  return `<svg class="stock-spark" viewBox="0 0 58 24" preserveAspectRatio="none">
-    <polyline fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${coords.join(' ')}" />
+  const linePts = coords.map(([x, y]) => `${x},${y}`).join(' ');
+  const areaPts = `2,25 ${linePts} 62,25`;
+  const color = isUp ? '#00ff99' : '#f38ba8';
+  const gradId = `sg${++sparkCounter}`;
+  return `<svg class="stock-spark" viewBox="0 0 64 26" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${color}" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="${color}" stop-opacity="0.0"/>
+      </linearGradient>
+    </defs>
+    <polygon points="${areaPts}" fill="url(#${gradId})" />
+    <polyline fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${linePts}" />
   </svg>`;
+}
+
+function getWeatherSvg(label = '', emoji = '') {
+  const l = label.toLowerCase();
+  if (l.includes('orage') || emoji === '⛈️') {
+    return `<svg class="weather-svg" viewBox="0 0 32 32" fill="none"><path d="M9 21h14a5 5 0 0 0 .8-9.9A7 7 0 0 0 10.3 9.5 4.5 4.5 0 0 0 9 21Z" fill="#89b4fa" fill-opacity="0.35" stroke="#89b4fa" stroke-width="1.8"/><path d="M16 17l-2.5 5h3L15 28l5.5-7h-3l2-4H16Z" fill="#f9e2af"/></svg>`;
+  }
+  if (l.includes('pluie') || l.includes('bruine') || l.includes('averse') || emoji === '🌧️' || emoji === '🌦️') {
+    return `<svg class="weather-svg" viewBox="0 0 32 32" fill="none"><path d="M9 20h14a5 5 0 0 0 .8-9.9A7 7 0 0 0 10.3 8.5 4.5 4.5 0 0 0 9 20Z" fill="#89b4fa" fill-opacity="0.28" stroke="#89b4fa" stroke-width="1.8"/><path d="M11 23l-1.2 3.5M16 23l-1.2 3.5M21 23l-1.2 3.5" stroke="#33ccff" stroke-width="2" stroke-linecap="round"/></svg>`;
+  }
+  if (l.includes('neige') || emoji === '❄️' || emoji === '🌨️') {
+    return `<svg class="weather-svg" viewBox="0 0 32 32" fill="none"><path d="M9 20h14a5 5 0 0 0 .8-9.9A7 7 0 0 0 10.3 8.5 4.5 4.5 0 0 0 9 20Z" fill="#cdd6f4" fill-opacity="0.25" stroke="#cdd6f4" stroke-width="1.8"/><circle cx="11" cy="24.5" r="1.4" fill="#33ccff"/><circle cx="16" cy="26" r="1.4" fill="#cdd6f4"/><circle cx="21" cy="24.5" r="1.4" fill="#33ccff"/></svg>`;
+  }
+  if (l.includes('nuit') || emoji === '🌙') {
+    return `<svg class="weather-svg" viewBox="0 0 32 32" fill="none"><path d="M23 19.5A9 9 0 0 1 12.5 9a9 9 0 1 0 10.5 10.5Z" fill="#cba6f7" fill-opacity="0.35" stroke="#cba6f7" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+  }
+  if (l.includes('dégagé') || emoji === '☀️') {
+    return `<svg class="weather-svg" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="6" fill="#f9e2af" fill-opacity="0.4" stroke="#f9e2af" stroke-width="1.8"/><path d="M16 4v3M16 25v3M4 16h3M25 16h3M7.5 7.5l2.2 2.2M22.3 22.3l2.2 2.2M24.5 7.5l-2.2 2.2M9.7 22.3l-2.2 2.2" stroke="#f9e2af" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+  }
+  if (l.includes('peu nuageux') || l.includes('partiellement') || emoji === '🌤️' || emoji === '⛅') {
+    return `<svg class="weather-svg" viewBox="0 0 32 32" fill="none"><circle cx="12" cy="12" r="4.5" fill="#f9e2af" fill-opacity="0.4" stroke="#f9e2af" stroke-width="1.7"/><path d="M11 23h12.5a4.5 4.5 0 0 0 .7-8.9A6 6 0 0 0 12.2 13a4 4 0 0 0-1.2 10Z" fill="#89b4fa" fill-opacity="0.3" stroke="#89b4fa" stroke-width="1.7"/></svg>`;
+  }
+  return `<svg class="weather-svg" viewBox="0 0 32 32" fill="none"><path d="M9 22h14a5 5 0 0 0 .8-9.9A7 7 0 0 0 10.3 10.5 4.5 4.5 0 0 0 9 22Z" fill="#89b4fa" fill-opacity="0.28" stroke="#89b4fa" stroke-width="1.8"/></svg>`;
 }
 
 const ICONS = {
@@ -90,43 +127,63 @@ const ICONS = {
   close: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`
 };
 
+function editBannerHtml() {
+  if (api.mode !== 'electron') return '';
+  return `<div class="edit-banner">
+    <span>⇄ GLISSER POUR DÉPLACER</span>
+    <button class="edit-done-btn" data-action="finish-edit">✓ Verrouiller</button>
+  </div>`;
+}
+
+function bindCommonEditActions(container) {
+  container.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="finish-edit"]')) {
+      api.toggleEditMode();
+    }
+  });
+}
+
 /* ================= CLOCK & WEATHER WIDGET ================= */
 function mountClockWidget(container) {
   container.innerHTML = `
-    <section class="widget-card" data-widget="clock">
-      <div class="widget-header">
-        <div class="widget-title"><span class="status-dot"></span>Horloge & Météo</div>
-        <div class="widget-actions">
-          <button class="icon-btn" data-action="edit-city" title="Changer de ville">${ICONS.pin}</button>
-          <button class="icon-btn" data-action="refresh" title="Actualiser">${ICONS.refresh}</button>
-          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
-        </div>
-      </div>
-      <form class="inline-form hidden" data-role="city-form">
-        <input class="text-input" type="text" placeholder="Ville (ex: Paris, Lyon...)" />
-        <button class="pill-btn" type="submit">OK</button>
-      </form>
-      <div class="clock-display">
-        <span class="clock-hm" data-role="hm">--:--</span>
-        <span class="clock-sec" data-role="sec">00</span>
-      </div>
-      <div class="clock-date" data-role="date">...</div>
-      <div class="weather-box" data-role="weather">
-        <div class="weather-main">
-          <span class="weather-icon">☁️</span>
-          <div>
-            <div class="weather-temp">--°</div>
-            <div class="weather-desc">Chargement...</div>
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="clock">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Horloge & Météo</div>
+          <div class="widget-actions">
+            <button class="icon-btn" data-action="edit-city" title="Changer de ville">${ICONS.pin}</button>
+            <button class="icon-btn" data-action="refresh" title="Actualiser">${ICONS.refresh}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
           </div>
         </div>
-        <div class="weather-meta">
-          <button class="city-pill" data-action="edit-city">${escapeHtml(state.city)}</button>
-          <span>—</span>
+        <form class="inline-form hidden" data-role="city-form">
+          <input class="text-input" type="text" placeholder="Ville (ex: Paris, Lyon...)" />
+          <button class="pill-btn" type="submit">OK</button>
+        </form>
+        <div class="clock-display">
+          <span class="clock-hm" data-role="hm">--:--</span>
+          <span class="clock-sec" data-role="sec">00</span>
         </div>
-      </div>
-    </section>
+        <div class="clock-date" data-role="date">...</div>
+        <div class="weather-box" data-role="weather">
+          <div class="weather-main">
+            ${getWeatherSvg('')}
+            <div>
+              <div class="weather-temp">--°</div>
+              <div class="weather-desc">Chargement...</div>
+            </div>
+          </div>
+          <div class="weather-meta">
+            <button class="city-pill" data-action="edit-city">${escapeHtml(state.city)}</button>
+            <span>—</span>
+          </div>
+        </div>
+      </section>
+    </div>
   `;
 
+  bindCommonEditActions(container);
   const hmEl = container.querySelector('[data-role="hm"]');
   const secEl = container.querySelector('[data-role="sec"]');
   const dateEl = container.querySelector('[data-role="date"]');
@@ -149,7 +206,7 @@ function mountClockWidget(container) {
     const minMax = wx.min !== null && wx.max !== null ? `${wx.min}° / ${wx.max}°` : '';
     wxEl.innerHTML = `
       <div class="weather-main">
-        <span class="weather-icon">${wx.icon}</span>
+        ${getWeatherSvg(wx.label, wx.icon)}
         <div>
           <div class="weather-temp">${wx.temp !== null ? `${wx.temp}°C` : '—'}</div>
           <div class="weather-desc">${escapeHtml(wx.label)}</div>
@@ -196,29 +253,33 @@ function mountClockWidget(container) {
 /* ================= STOCKS & CRYPTO WIDGET ================= */
 function mountStocksWidget(container) {
   container.innerHTML = `
-    <section class="widget-card" data-widget="stocks">
-      <div class="widget-header">
-        <div class="widget-title"><span class="status-dot"></span>Bourse & Crypto</div>
-        <div class="widget-actions">
-          <button class="icon-btn" data-action="toggle-add" title="Ajouter un ticker">${ICONS.plus}</button>
-          <button class="icon-btn" data-action="refresh" title="Actualiser">${ICONS.refresh}</button>
-          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="stocks">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Bourse & Crypto</div>
+          <div class="widget-actions">
+            <button class="icon-btn" data-action="toggle-add" title="Ajouter un ticker">${ICONS.plus}</button>
+            <button class="icon-btn" data-action="refresh" title="Actualiser">${ICONS.refresh}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
         </div>
-      </div>
-      <form class="inline-form hidden" data-role="add-form">
-        <input class="text-input" type="text" placeholder="Ex: TSLA, CW8.PA, ETH-USD" />
-        <button class="pill-btn" type="submit">Ajouter</button>
-      </form>
-      <div class="widget-body" data-role="list">
-        <div class="empty-state">Chargement des cours...</div>
-      </div>
-      <div class="widget-footer">
-        <span data-role="updated">Yahoo Finance</span>
-        <span>Auto · 60s</span>
-      </div>
-    </section>
+        <form class="inline-form hidden" data-role="add-form">
+          <input class="text-input" type="text" placeholder="Ex: TSLA, CW8.PA, ETH-USD" />
+          <button class="pill-btn" type="submit">Ajouter</button>
+        </form>
+        <div class="widget-body" data-role="list">
+          <div class="empty-state">Chargement des cours...</div>
+        </div>
+        <div class="widget-footer">
+          <span data-role="updated">Yahoo Finance</span>
+          <span>Live · 60s</span>
+        </div>
+      </section>
+    </div>
   `;
 
+  bindCommonEditActions(container);
   const listEl = container.querySelector('[data-role="list"]');
   const updatedEl = container.querySelector('[data-role="updated"]');
   const form = container.querySelector('[data-role="add-form"]');
@@ -299,36 +360,44 @@ function mountStocksWidget(container) {
 /* ================= SYSTEM MONITOR WIDGET ================= */
 function mountSystemWidget(container) {
   container.innerHTML = `
-    <section class="widget-card" data-widget="system">
-      <div class="widget-header">
-        <div class="widget-title"><span class="status-dot"></span>Système</div>
-        <div class="widget-actions">
-          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="system">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Système</div>
+          <div class="widget-actions">
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
         </div>
-      </div>
-      <div class="sys-os-pill" data-role="os">Chargement...</div>
-      <div class="metric-block">
-        <div class="metric-top">
-          <span class="metric-label">Processeur (CPU)</span>
-          <span class="metric-val" data-role="cpu-val">0%</span>
+        <div class="sys-os-pill">
+          <span data-role="os">Chargement...</span>
+          <span data-role="arch"></span>
         </div>
-        <div class="progress-track"><div class="progress-fill" data-role="cpu-bar" style="width:0%"></div></div>
-      </div>
-      <div class="metric-block">
-        <div class="metric-top">
-          <span class="metric-label">Mémoire (RAM)</span>
-          <span class="metric-val" data-role="ram-val">0 / 0 Go</span>
+        <div class="metric-block">
+          <div class="metric-top">
+            <span class="metric-label">Processeur (CPU)</span>
+            <span class="metric-val" data-role="cpu-val">0%</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" data-role="cpu-bar" style="width:0%"></div></div>
         </div>
-        <div class="progress-track"><div class="progress-fill" data-role="ram-bar" style="width:0%"></div></div>
-      </div>
-      <div class="sys-footer">
-        <span data-role="cores">— cœurs</span>
-        <span data-role="uptime">Uptime —</span>
-      </div>
-    </section>
+        <div class="metric-block">
+          <div class="metric-top">
+            <span class="metric-label">Mémoire (RAM)</span>
+            <span class="metric-val" data-role="ram-val">0 / 0 Go</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" data-role="ram-bar" style="width:0%"></div></div>
+        </div>
+        <div class="sys-footer">
+          <span data-role="cores">— threads</span>
+          <span data-role="uptime">Uptime —</span>
+        </div>
+      </section>
+    </div>
   `;
 
+  bindCommonEditActions(container);
   const osEl = container.querySelector('[data-role="os"]');
+  const archEl = container.querySelector('[data-role="arch"]');
   const cpuVal = container.querySelector('[data-role="cpu-val"]');
   const cpuBar = container.querySelector('[data-role="cpu-bar"]');
   const ramVal = container.querySelector('[data-role="ram-val"]');
@@ -341,7 +410,8 @@ function mountSystemWidget(container) {
   const refresh = async () => {
     const s = await api.getSystem();
     if (!s) return;
-    osEl.textContent = `${s.osName} · ${s.arch}`;
+    osEl.textContent = s.osName;
+    archEl.textContent = s.arch;
     cpuVal.textContent = `${s.cpuPercent}%`;
     cpuBar.style.width = `${s.cpuPercent}%`;
     cpuBar.className = barClass(s.cpuPercent);
@@ -363,21 +433,25 @@ function mountSystemWidget(container) {
 /* ================= NOTES / TO-DO WIDGET ================= */
 function mountNotesWidget(container) {
   container.innerHTML = `
-    <section class="widget-card" data-widget="notes">
-      <div class="widget-header">
-        <div class="widget-title"><span class="status-dot"></span>Notes & To-Do</div>
-        <div class="widget-actions">
-          ${api.mode === 'electron' ? `<button class="icon-btn danger" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="notes">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Notes & To-Do</div>
+          <div class="widget-actions">
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
         </div>
-      </div>
-      <form class="inline-form" data-role="note-form">
-        <input class="text-input" type="text" placeholder="Nouvelle tâche ou note..." />
-        <button class="pill-btn" type="submit">+</button>
-      </form>
-      <div class="widget-body" data-role="notes-list"></div>
-    </section>
+        <form class="inline-form" data-role="note-form">
+          <input class="text-input" type="text" placeholder="Nouvelle tâche ou note..." />
+          <button class="pill-btn" type="submit">+</button>
+        </form>
+        <div class="widget-body" data-role="notes-list"></div>
+      </section>
+    </div>
   `;
 
+  bindCommonEditActions(container);
   const listEl = container.querySelector('[data-role="notes-list"]');
   const form = container.querySelector('[data-role="note-form"]');
   const input = form.querySelector('input');
@@ -456,13 +530,12 @@ async function init() {
     return;
   }
 
-  // Universal Web Dashboard mode (when opened directly in a browser or Lively Wallpaper)
   document.body.classList.add('dashboard-mode');
   root.innerHTML = `
     <header class="web-topbar">
       <div class="web-brand">
         <img src="./assets/icon.svg" alt="icon" />
-        <span>Adwaita Desktop Widgets</span>
+        <span>Hypr / Adwaita Desktop Widgets</span>
       </div>
       <button class="pill-btn" id="theme-toggle">${state.theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}</button>
     </header>

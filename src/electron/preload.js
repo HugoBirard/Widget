@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   platform: process.platform,
   getConfig: () => ipcRenderer.invoke('get-config'),
   updateConfig: (patch) => ipcRenderer.invoke('update-config', patch),
+  toggleEditMode: () => ipcRenderer.invoke('toggle-edit-mode'),
   getStocks: (symbols, force = false) => ipcRenderer.invoke('get-stocks', { symbols, force }),
   getWeather: (city, force = false) => ipcRenderer.invoke('get-weather', { city, force }),
   getSystem: () => ipcRenderer.invoke('get-system'),

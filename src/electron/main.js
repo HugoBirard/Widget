@@ -1,11 +1,12 @@
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen } = require('electron');
 const { loadConfig, saveConfig, DEFAULT_CONFIG, deepMerge } = require('../shared/config');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
 
-// Ensure single instance across all OSes
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -13,13 +14,13 @@ if (!gotLock) {
 
 let config = loadConfig();
 let tray = null;
-const windows = new Map(); // widgetName -> BrowserWindow
+const windows = new Map();
 
 const WIDGET_META = {
-  clock: { title: 'Horloge & Météo', minW: 260, minH: 185 },
-  stocks: { title: 'Bourse & Crypto', minW: 280, minH: 230 },
-  system: { title: 'Monitoring PC', minW: 250, minH: 185 },
-  notes: { title: 'Notes & To-Do', minW: 250, minH: 220 }
+  clock:  { title: 'Horloge & Météo', minW: 270, minH: 190 },
+  stocks: { title: 'Bourse & Crypto', minW: 290, minH: 240 },
+  system: { title: 'Monitoring PC',   minW: 260, minH: 185 },
+  notes:  { title: 'Notes & To-Do',   minW: 260, minH: 220 }
 };
 
 function createTrayIcon() {
@@ -29,11 +30,11 @@ function createTrayIcon() {
 }
 
 function clampBounds(bounds) {
-  const display = screen.getPrimaryDisplay().workArea;
-  const width = Math.min(bounds.width || 300, display.width);
+  const display = screen.getPrimaryDisplay().bounds;
+  const width = Math.min(bounds.width || 320, display.width);
   const height = Math.min(bounds.height || 240, display.height);
-  const x = Math.max(display.x, Math.min(bounds.x ?? display.x + 32, display.x + display.width - width));
-  const y = Math.max(display.y, Math.min(bounds.y ?? display.y + 48, display.y + display.height - height));
+  const x = Math.max(display.x, Math.min(bounds.x ?? display.x + 22, display.x + display.width - width));
+  const y = Math.max(display.y, Math.min(bounds.y ?? display.y + 44, display.y + display.height - height));
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
@@ -78,12 +79,11 @@ function createWidgetWindow(name) {
     }
   });
 
-  // Keep widget visible on all workspaces on macOS and Linux
   if (process.platform === 'darwin' || process.platform === 'linux') {
     try {
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
     } catch {
-      // ignore if unsupported by compositor
+      // ignore if unsupported
     }
   }
 
@@ -98,7 +98,7 @@ function createWidgetWindow(name) {
 
   let saveTimer = null;
   const scheduleBoundsSave = () => {
-    if (win.isDestroyed()) return;
+    if (win.isDestroyed() || config.locked) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       if (win.isDestroyed()) return;
@@ -111,7 +111,7 @@ function createWidgetWindow(name) {
         height: b.height
       };
       saveConfig(config);
-    }, 300);
+    }, 250);
   };
 
   win.on('moved', scheduleBoundsSave);
@@ -156,6 +156,21 @@ function syncWindows() {
   rebuildTrayMenu();
 }
 
+function setEditMode(enabled) {
+  config.locked = !enabled;
+  saveConfig(config);
+  broadcastConfig();
+  rebuildTrayMenu();
+  // Bring widgets gently forward when entering edit mode so user can immediately reposition them
+  if (enabled && !config.gameMode) {
+    for (const win of windows.values()) {
+      if (!win.isDestroyed() && win.isVisible()) {
+        win.showInactive();
+      }
+    }
+  }
+}
+
 function resetPositions() {
   for (const name of Object.keys(WIDGET_META)) {
     const def = DEFAULT_CONFIG.widgets[name];
@@ -188,8 +203,20 @@ function rebuildTrayMenu() {
     }
   }));
 
+  const isEditing = !config.locked;
   const menu = Menu.buildFromTemplate([
-    { label: 'Adwaita Widgets (Fedora)', enabled: false },
+    { label: 'Hypr / Adwaita Widgets', enabled: false },
+    { type: 'separator' },
+    {
+      label: isEditing ? '✓ Terminer le mode modification (Verrouiller)' : '✎ Mode modification (Déplacer / Redimensionner)',
+      type: 'checkbox',
+      checked: isEditing,
+      click: () => setEditMode(!isEditing)
+    },
+    {
+      label: '🔄 Réinitialiser les positions',
+      click: () => resetPositions()
+    },
     { type: 'separator' },
     ...widgetItems,
     { type: 'separator' },
@@ -204,28 +231,13 @@ function rebuildTrayMenu() {
       }
     },
     {
-      label: '🔒 Verrouiller les positions',
-      type: 'checkbox',
-      checked: Boolean(config.locked),
-      click: () => {
-        config.locked = !config.locked;
-        saveConfig(config);
-        broadcastConfig();
-        rebuildTrayMenu();
-      }
-    },
-    {
-      label: config.theme === 'dark' ? '☀️ Passer en thème clair (Adwaita Light)' : '🌙 Passer en thème sombre (Adwaita Dark)',
+      label: config.theme === 'dark' ? '☀️ Thème clair (Light)' : '🌙 Thème sombre (Hyprland Dark)',
       click: () => {
         config.theme = config.theme === 'dark' ? 'light' : 'dark';
         saveConfig(config);
         broadcastConfig();
         rebuildTrayMenu();
       }
-    },
-    {
-      label: '🔄 Réinitialiser les positions',
-      click: () => resetPositions()
     },
     { type: 'separator' },
     {
@@ -234,7 +246,13 @@ function rebuildTrayMenu() {
     }
   ]);
 
-  tray.setToolTip(config.gameMode ? 'Adwaita Widgets — Mode Jeu (Pause)' : 'Adwaita Widgets');
+  tray.setToolTip(
+    config.gameMode
+      ? 'Adwaita Widgets — Mode Jeu (Pause)'
+      : isEditing
+      ? 'Adwaita Widgets — Mode modification actif'
+      : 'Adwaita Widgets (Verrouillés)'
+  );
   tray.setContextMenu(menu);
 }
 
@@ -247,6 +265,11 @@ ipcMain.handle('update-config', (_event, patch) => {
   if (Array.isArray(patch.notes)) config.notes = patch.notes;
   saveConfig(config);
   syncWindows();
+  return config;
+});
+
+ipcMain.handle('toggle-edit-mode', () => {
+  setEditMode(config.locked);
   return config;
 });
 
@@ -274,13 +297,27 @@ ipcMain.handle('hide-widget', (_event, name) => {
   return true;
 });
 
-// Linux transparency stability
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-transparent-visuals');
 }
 
+// External trigger file allows the Hyprland Clock Hub (or hotkeys/scripts) to toggle Edit Mode
+const editTriggerPath = path.join(os.tmpdir(), 'adwaita-widgets-edit.trigger');
+function startExternalTriggerWatcher() {
+  try {
+    if (fs.existsSync(editTriggerPath)) fs.unlinkSync(editTriggerPath);
+  } catch {}
+  setInterval(() => {
+    try {
+      if (fs.existsSync(editTriggerPath)) {
+        fs.unlinkSync(editTriggerPath);
+        setEditMode(config.locked);
+      }
+    } catch {}
+  }, 300);
+}
+
 app.whenReady().then(() => {
-  // Hide macOS dock icon so widgets stay clean in the menu bar
   if (process.platform === 'darwin' && app.dock) {
     app.dock.hide();
   }
@@ -290,7 +327,8 @@ app.whenReady().then(() => {
     tray.popUpContextMenu();
   });
 
-  // Small delay on Linux for compositor transparency readiness
+  startExternalTriggerWatcher();
+
   const startDelay = process.platform === 'linux' ? 300 : 0;
   setTimeout(() => {
     syncWindows();
@@ -298,6 +336,5 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', (e) => {
-  // Keep running in system tray so user can re-enable widgets anytime
   e.preventDefault();
 });
