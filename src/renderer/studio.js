@@ -1,26 +1,41 @@
-// Live Studio Customizer UI: Styles, Shapes, Display Options, and Animated/Static Sticker Creator
+// Pro Master-Detail Studio Customizer (Styles, Shapes, Display Options, & Sticker Studio)
 window.mountStudioApp = function (root, api, initialState, initialTab = 'style') {
+  document.title = 'Widget Studio — Personnalisation & Stickers';
   let state = initialState;
   let activeTab = initialTab || 'style';
+
+  // Stickers tab Master-Detail state
+  let stickerView = (state.stickers && state.stickers.length) ? 'inspect' : 'create'; // 'inspect' | 'create'
+  let selectedStickerId = state.stickers?.[0]?.id || null;
   let creatorMode = 'builtin'; // 'builtin' | 'image' | 'text'
-  let pickedImage = null;
+  let draft = {
+    kind: 'builtin',
+    value: 'orbit',
+    name: 'Anneaux Orbitaux',
+    anim: 'spin',
+    color: state.appearance?.accent || '#33ccff',
+    size: 132,
+    opacity: 0.92,
+    rotation: 0,
+    srcUrl: ''
+  };
 
   document.body.classList.add('studio-mode');
   document.body.classList.remove('single-mode', 'dashboard-mode');
 
   const STYLES = [
     { id: 'hyprland', name: 'Hyprland Néon', desc: 'Verre sombre + bordure dégradée cyan/lavande' },
-    { id: 'adwaita',  name: 'Fedora Adwaita', desc: 'Charbon mat sobre et bordure fine' },
+    { id: 'adwaita',  name: 'Fedora Adwaita', desc: 'Charbon mat sobre, bordure fine' },
     { id: 'glass',    name: 'Frosted Glass', desc: 'Ultra translucide, filet blanc minimal' },
     { id: 'cyber',    name: 'Cyber Terminal', desc: 'Noir profond, néon électrique & mono' },
-    { id: 'minimal',  name: 'Minimaliste', desc: 'Sans bordure, fondu dans le fond d\'écran' }
+    { id: 'minimal',  name: 'Minimaliste', desc: 'Sans bordure, fondu dans le fond' }
   ];
 
   const SHAPES = [
     { id: 'rounded', name: 'Arrondi' },
     { id: 'pill',    name: 'Galet' },
     { id: 'sharp',   name: 'Carré' },
-    { id: 'cut',     name: 'Biseauté Cyber' }
+    { id: 'cut',     name: 'Biseauté' }
   ];
 
   const ACCENTS = [
@@ -29,7 +44,8 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     { name: 'Lavande',     hex: '#cba6f7' },
     { name: 'Vert Menthe', hex: '#00ff99' },
     { name: 'Rose Jinx',   hex: '#f38ba8' },
-    { name: 'Ambre',       hex: '#f9e2af' }
+    { name: 'Ambre',       hex: '#f9e2af' },
+    { name: 'Blanc Pur',   hex: '#ffffff' }
   ];
 
   const esc = (s) =>
@@ -39,13 +55,24 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
+  const animLabel = (id) => (window.STICKER_ANIMATIONS.find((a) => a.id === id) || { label: 'Fixe' }).label;
+
+  function getSelectedSticker() {
+    return (state.stickers || []).find((s) => s.id === selectedStickerId) || null;
+  }
+
   function render() {
     const app = state.appearance || {};
     const disp = state.display || {};
-    const clk = disp.clock || {};
-    const stk = disp.stocks || {};
-    const sys = disp.system || {};
     const isEditing = !state.locked;
+
+    if (stickerView === 'inspect' && !getSelectedSticker()) {
+      if ((state.stickers || []).length) {
+        selectedStickerId = state.stickers[0].id;
+      } else {
+        stickerView = 'create';
+      }
+    }
 
     root.innerHTML = `
       <div class="studio-shell">
@@ -59,23 +86,34 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           </div>
 
           <nav class="studio-nav">
-            <button class="studio-tab ${activeTab === 'style' ? 'active' : ''}" data-tab="style">🎨 Style & Forme</button>
-            <button class="studio-tab ${activeTab === 'display' ? 'active' : ''}" data-tab="display">👁 Affichage</button>
-            <button class="studio-tab ${activeTab === 'stickers' ? 'active' : ''}" data-tab="stickers">✨ Stickers (${(state.stickers || []).length})</button>
+            <button class="studio-tab ${activeTab === 'style' ? 'active' : ''}" data-tab="style">
+              <span>Style & Forme</span>
+            </button>
+            <button class="studio-tab ${activeTab === 'display' ? 'active' : ''}" data-tab="display">
+              <span>Affichage</span>
+            </button>
+            <button class="studio-tab ${activeTab === 'stickers' ? 'active' : ''}" data-tab="stickers">
+              <span>Stickers</span>
+              <span class="tab-count">${(state.stickers || []).length}</span>
+            </button>
           </nav>
 
-          <div class="studio-side-actions">
-            <button class="studio-action-btn ${isEditing ? 'editing-on' : ''}" data-act="toggle-edit">
-              ${isEditing ? '✓ Verrouiller les positions' : '✎ Mode modification'}
-            </button>
-            <button class="studio-action-btn" data-act="reset-pos">🔄 Réinitialiser positions</button>
+          <div class="studio-side-footer">
+            <div class="edit-status-box ${isEditing ? 'is-on' : ''}">
+              <div class="edit-status-title">${isEditing ? 'Mode personnalisation actif' : 'Bureau verrouillé'}</div>
+              <div class="edit-status-sub">${isEditing ? 'Glisse et redimensionne widgets & stickers.' : 'Les clics ignorent les stickers.'}</div>
+              <button class="studio-action-btn ${isEditing ? 'editing-on' : ''}" data-act="toggle-edit">
+                ${isEditing ? '✓ Verrouiller le bureau' : '✎ Mode personnalisation'}
+              </button>
+            </div>
+            <button class="studio-action-btn subtle" data-act="reset-pos">Réinitialiser les positions</button>
           </div>
         </aside>
 
-        <section class="studio-main">
+        <section class="studio-main ${activeTab === 'stickers' ? 'no-pad' : ''}">
           ${activeTab === 'style' ? renderStyleTab(app) : ''}
-          ${activeTab === 'display' ? renderDisplayTab(clk, stk, sys) : ''}
-          ${activeTab === 'stickers' ? renderStickersTab() : ''}
+          ${activeTab === 'display' ? renderDisplayTab(disp) : ''}
+          ${activeTab === 'stickers' ? renderStickersProTab() : ''}
         </section>
       </div>
     `;
@@ -85,7 +123,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const opPct = Math.round((app.bgOpacity ?? 0.9) * 100);
     return `
       <h2 class="studio-heading">Style & Forme des widgets</h2>
-      <p class="studio-hint">Tous les changements s'appliquent instantanément sur ton bureau.</p>
+      <p class="studio-hint">Modifications appliquées en direct sur tous tes widgets.</p>
 
       <div class="studio-section">
         <div class="studio-label">Style visuel</div>
@@ -116,35 +154,41 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
             ${ACCENTS.map(
               (c) => `<button class="swatch ${(app.accent || '').toLowerCase() === c.hex ? 'selected' : ''}" style="background:${c.hex}" title="${c.name}" data-accent="${c.hex}"></button>`
             ).join('')}
-            <input type="color" class="color-picker" value="${esc(app.accent || '#33ccff')}" data-act="accent-picker" title="Couleur personnalisée" />
+            <input type="color" class="color-picker" value="${esc(app.accent || '#33ccff')}" data-act="accent-picker" title="Couleur libre" />
           </div>
         </div>
         <div>
           <div class="studio-label">Thème</div>
           <div class="pill-row">
-            <button class="seg-btn ${state.theme !== 'light' ? 'selected' : ''}" data-theme-choice="dark">🌙 Sombre</button>
-            <button class="seg-btn ${state.theme === 'light' ? 'selected' : ''}" data-theme-choice="light">☀️ Clair</button>
+            <button class="seg-btn ${state.theme !== 'light' ? 'selected' : ''}" data-theme-choice="dark">Sombre</button>
+            <button class="seg-btn ${state.theme === 'light' ? 'selected' : ''}" data-theme-choice="light">Clair</button>
           </div>
         </div>
       </div>
 
       <div class="studio-section">
-        <div class="studio-label">Opacité du fond : <strong>${opPct}%</strong></div>
+        <div class="slider-head">
+          <span class="studio-label" style="margin:0;">Opacité du fond</span>
+          <span class="slider-val" id="val-bg-op">${opPct}%</span>
+        </div>
         <input class="studio-range" type="range" min="25" max="100" value="${opPct}" data-act="bg-opacity" />
       </div>
     `;
   }
 
-  function renderDisplayTab(clk, stk, sys) {
+  function renderDisplayTab(disp) {
+    const clk = disp.clock || {};
+    const stk = disp.stocks || {};
+    const sys = disp.system || {};
     const chk = (key, label, checked) => `
       <label class="toggle-row">
         <span>${label}</span>
-        <input type="checkbox" ${checked ? 'checked' : ''} data-toggle-key="${key}" />
+        <input type="checkbox" class="pro-switch" ${checked ? 'checked' : ''} data-toggle-key="${key}" />
       </label>`;
 
     return `
       <h2 class="studio-heading">Choix d'affichage</h2>
-      <p class="studio-hint">Choisis exactement quels widgets et quelles informations afficher.</p>
+      <p class="studio-hint">Active uniquement les modules et détails qui te sont utiles.</p>
 
       <div class="studio-section">
         <div class="studio-label">Widgets actifs</div>
@@ -160,17 +204,17 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         <div class="studio-label">Horloge & Météo</div>
         <div class="toggle-grid">
           ${chk('display.clock.format24h',   'Format 24 heures', clk.format24h !== false)}
-          ${chk('display.clock.showSeconds', 'Afficher les secondes', clk.showSeconds !== false)}
-          ${chk('display.clock.showDate',    'Afficher la date', clk.showDate !== false)}
-          ${chk('display.clock.showWeather', 'Afficher le bloc météo', clk.showWeather !== false)}
+          ${chk('display.clock.showSeconds', 'Secondes', clk.showSeconds !== false)}
+          ${chk('display.clock.showDate',    'Date', clk.showDate !== false)}
+          ${chk('display.clock.showWeather', 'Bloc météo', clk.showWeather !== false)}
         </div>
       </div>
 
       <div class="studio-section">
         <div class="studio-label">Bourse & Crypto</div>
         <div class="toggle-grid">
-          ${chk('display.stocks.showSparkline', 'Afficher les courbes', stk.showSparkline !== false)}
-          ${chk('display.stocks.showName',      'Afficher le nom complet', stk.showName !== false)}
+          ${chk('display.stocks.showSparkline', 'Courbes sparklines', stk.showSparkline !== false)}
+          ${chk('display.stocks.showName',      'Nom complet', stk.showName !== false)}
           ${chk('display.stocks.compact',       'Mode compact', Boolean(stk.compact))}
         </div>
       </div>
@@ -178,178 +222,313 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       <div class="studio-section">
         <div class="studio-label">Monitoring Système</div>
         <div class="toggle-grid">
-          ${chk('display.system.showOs',     'Afficher le nom de l\'OS', sys.showOs !== false)}
-          ${chk('display.system.showCpu',    'Afficher la barre CPU', sys.showCpu !== false)}
-          ${chk('display.system.showRam',    'Afficher la barre RAM', sys.showRam !== false)}
-          ${chk('display.system.showFooter', 'Afficher threads & Uptime', sys.showFooter !== false)}
+          ${chk('display.system.showOs',     'Nom de l\'OS', sys.showOs !== false)}
+          ${chk('display.system.showCpu',    'Barre CPU', sys.showCpu !== false)}
+          ${chk('display.system.showRam',    'Barre RAM', sys.showRam !== false)}
+          ${chk('display.system.showFooter', 'Threads & Uptime', sys.showFooter !== false)}
         </div>
       </div>
     `;
   }
 
-  function renderStickersTab() {
+  function renderStickersProTab() {
     const stickers = state.stickers || [];
-    return `
-      <h2 class="studio-heading">Créateur de Stickers bureau</h2>
-      <p class="studio-hint">Stickers décoratifs fixes ou animés (GIF, WebP, PNG, SVG, Texte) collés au fond d'écran. Passe en <strong>Mode modification</strong> pour les déplacer et redimensionner.</p>
+    const selected = getSelectedSticker();
 
-      <div class="studio-section creator-box">
-        <div class="pill-row" style="margin-bottom:10px;">
-          <button class="seg-btn ${creatorMode === 'builtin' ? 'selected' : ''}" data-cmode="builtin">✨ Animés intégrés</button>
-          <button class="seg-btn ${creatorMode === 'image' ? 'selected' : ''}" data-cmode="image">🖼️ Image / GIF perso</button>
-          <button class="seg-btn ${creatorMode === 'text' ? 'selected' : ''}" data-cmode="text">✍️ Texte / Emoji</button>
+    return `
+      <div class="stk-pro-layout">
+        <!-- LEFT MASTER LIST -->
+        <div class="stk-master">
+          <div class="stk-master-head">
+            <div>
+              <div class="stk-master-title">Mes Stickers</div>
+              <div class="stk-master-sub">Intouchables hors mode personnalisation</div>
+            </div>
+            <button class="pill-btn" data-act="open-creator">+ Nouveau</button>
+          </div>
+
+          <div class="stk-card-list">
+            ${
+              !stickers.length
+                ? `<div class="stk-empty">Aucun sticker sur le bureau.<br/>Clique sur <strong>+ Nouveau</strong>.</div>`
+                : stickers
+                    .map(
+                      (s) => `
+                    <div class="stk-list-card ${stickerView === 'inspect' && selectedStickerId === s.id ? 'active' : ''}" data-select-stk="${esc(s.id)}">
+                      <div class="stk-thumb-box">${window.renderStickerVisual({ ...s, anim: 'none', rotation: 0, opacity: 1 })}</div>
+                      <div class="stk-card-meta">
+                        <div class="stk-card-name">${esc(s.name || 'Sticker')}</div>
+                        <div class="stk-card-tags">${animLabel(s.anim)} · ${Math.round(s.width || 130)}px</div>
+                      </div>
+                      <input type="checkbox" class="pro-switch" ${s.enabled !== false ? 'checked' : ''} data-stk-toggle="${esc(s.id)}" title="Afficher / Masquer" />
+                    </div>`
+                    )
+                    .join('')
+            }
+          </div>
         </div>
 
-        ${
-          creatorMode === 'builtin'
-            ? `<div class="preset-sticker-grid">
+        <!-- RIGHT DETAIL: CREATOR OR INSPECTOR -->
+        <div class="stk-detail">
+          ${stickerView === 'create' || !selected ? renderStickerCreator() : renderStickerInspector(selected)}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderStickerCreator() {
+    const previewObj = {
+      ...draft,
+      kind: creatorMode,
+      value: creatorMode === 'text' ? (draft.value || 'MINIMAL') : draft.value
+    };
+    const canAdd = creatorMode !== 'image' || Boolean(draft.srcUrl);
+
+    return `
+      <div class="stk-detail-head">
+        <div class="stk-detail-title">Nouveau sticker</div>
+        <div class="seg-group">
+          <button class="seg-chip ${creatorMode === 'builtin' ? 'active' : ''}" data-cmode="builtin">Vectoriels</button>
+          <button class="seg-chip ${creatorMode === 'image' ? 'active' : ''}" data-cmode="image">Image / GIF</button>
+          <button class="seg-chip ${creatorMode === 'text' ? 'active' : ''}" data-cmode="text">Typo</button>
+        </div>
+      </div>
+
+      <!-- Live animated preview stage -->
+      <div class="preview-stage" id="creator-preview">
+        <div class="preview-inner">${window.renderStickerVisual(previewObj)}</div>
+      </div>
+
+      ${
+        creatorMode === 'builtin'
+          ? `<div class="studio-section">
+              <div class="studio-label">Modèle minimaliste</div>
+              <div class="pro-preset-grid">
                 ${window.BUILTIN_STICKERS.map(
                   (b) => `
-                  <button class="preset-sticker-btn" data-add-builtin="${b.id}" title="Ajouter ${b.name}">
-                    <div class="preset-thumb">${b.svg(state.appearance?.accent || '#33ccff')}</div>
+                  <button class="pro-preset-tile ${draft.value === b.id ? 'selected' : ''}" data-pick-preset="${b.id}" title="${b.name}">
+                    <div class="pro-preset-svg">${b.svg(draft.color)}</div>
                     <span>${b.name}</span>
                   </button>`
                 ).join('')}
-              </div>`
-            : ''
-        }
+              </div>
+            </div>`
+          : ''
+      }
 
-        ${
-          creatorMode === 'image'
-            ? `<div class="creator-form">
-                <div class="pill-row">
-                  <button class="pill-btn" data-act="pick-image">📁 Choisir PNG / GIF / WebP / SVG…</button>
-                  <span class="studio-hint" style="margin:0;">${pickedImage ? esc(pickedImage.displayName) : 'Aucun fichier sélectionné'}</span>
-                </div>
-                <div class="creator-controls">
-                  <label>Animation
-                    <select class="text-input" id="img-anim">
-                      ${window.STICKER_ANIMATIONS.map((a) => `<option value="${a.id}">${a.label}</option>`).join('')}
-                    </select>
-                  </label>
-                  <label>Taille (px)
-                    <input class="text-input" id="img-size" type="number" min="70" max="380" value="160" />
-                  </label>
-                  <button class="pill-btn" data-act="create-image-sticker" ${pickedImage ? '' : 'disabled'}>+ Ajouter au bureau</button>
-                </div>
-              </div>`
-            : ''
-        }
+      ${
+        creatorMode === 'image'
+          ? `<div class="studio-section">
+              <div class="studio-label">Fichier image ou GIF animé</div>
+              <button class="drop-btn" data-act="pick-image">
+                <span class="drop-title">${draft.srcUrl ? `✓ ${esc(draft.name)}` : 'Importer PNG, GIF animé, WebP ou SVG…'}</span>
+                <span class="drop-sub">Les fonds transparents et GIF/WebP animés sont supportés nativement.</span>
+              </button>
+            </div>`
+          : ''
+      }
 
-        ${
-          creatorMode === 'text'
-            ? `<div class="creator-form">
-                <input class="text-input" id="txt-val" type="text" placeholder="Ex: EPITA // SPE, 🔥, GG, STAY FOCUSED..." value="HYPR // 2026" />
-                <div class="creator-controls">
-                  <label>Animation
-                    <select class="text-input" id="txt-anim">
-                      ${window.STICKER_ANIMATIONS.map((a) => `<option value="${a.id}" ${a.id === 'float' ? 'selected' : ''}>${a.label}</option>`).join('')}
-                    </select>
-                  </label>
-                  <label>Couleur
-                    <input type="color" class="color-picker" id="txt-color" value="${esc(state.appearance?.accent || '#33ccff')}" />
-                  </label>
-                  <label>Taille
-                    <input class="text-input" id="txt-size" type="number" min="80" max="360" value="150" />
-                  </label>
-                  <button class="pill-btn" data-act="create-text-sticker">+ Ajouter</button>
-                </div>
-              </div>`
-            : ''
-        }
-      </div>
+      ${
+        creatorMode === 'text'
+          ? `<div class="studio-section">
+              <div class="studio-label">Texte ou symbole</div>
+              <input class="text-input" id="draft-text" type="text" value="${esc(draft.value)}" placeholder="Ex: EPITA // 2026, FOCUS, ★" />
+            </div>`
+          : ''
+      }
 
       <div class="studio-section">
-        <div class="studio-label">Mes stickers actifs (${stickers.length})</div>
-        <div class="sticker-list">
-          ${
-            !stickers.length
-              ? `<div class="empty-state">Aucun sticker pour l'instant — crée-en un ci-dessus !</div>`
-              : stickers
-                  .map(
-                    (s) => `
-                  <div class="sticker-manage-row" data-sid="${esc(s.id)}">
-                    <input type="checkbox" ${s.enabled !== false ? 'checked' : ''} data-stk-toggle="${esc(s.id)}" title="Afficher/Masquer" />
-                    <div class="sticker-mini-name">${esc(s.name || s.value)}</div>
-                    <select class="text-input compact-sel" data-stk-anim="${esc(s.id)}">
-                      ${window.STICKER_ANIMATIONS.map((a) => `<option value="${a.id}" ${s.anim === a.id ? 'selected' : ''}>${a.label}</option>`).join('')}
-                    </select>
-                    <input class="mini-range" type="range" min="-45" max="45" value="${Number(s.rotation || 0)}" title="Rotation (${Number(s.rotation || 0)}°)" data-stk-rot="${esc(s.id)}" />
-                    <input class="mini-range" type="range" min="20" max="100" value="${Math.round((s.opacity ?? 0.95) * 100)}" title="Opacité" data-stk-op="${esc(s.id)}" />
-                    <button class="icon-btn danger" data-stk-del="${esc(s.id)}" title="Supprimer">×</button>
-                  </div>`
-                  )
-                  .join('')
-          }
+        <div class="studio-label">Animation</div>
+        <div class="pill-row">
+          ${window.STICKER_ANIMATIONS.map(
+            (a) => `<button class="seg-btn ${draft.anim === a.id ? 'selected' : ''}" data-draft-anim="${a.id}">${a.label}</button>`
+          ).join('')}
         </div>
+      </div>
+
+      ${
+        creatorMode !== 'image'
+          ? `<div class="studio-section">
+              <div class="studio-label">Teinte</div>
+              <div class="swatch-row">
+                ${ACCENTS.map(
+                  (c) => `<button class="swatch ${(draft.color || '').toLowerCase() === c.hex ? 'selected' : ''}" style="background:${c.hex}" data-draft-color="${c.hex}"></button>`
+                ).join('')}
+                <input type="color" class="color-picker" value="${esc(draft.color)}" data-act="draft-color-picker" />
+              </div>
+            </div>`
+          : ''
+      }
+
+      <div class="studio-section two-col">
+        <div>
+          <div class="slider-head"><span class="studio-label" style="margin:0;">Taille</span><span class="slider-val" id="draft-sz-val">${draft.size} px</span></div>
+          <input class="studio-range" type="range" min="70" max="320" value="${draft.size}" data-act="draft-size" />
+        </div>
+        <div>
+          <div class="slider-head"><span class="studio-label" style="margin:0;">Opacité</span><span class="slider-val" id="draft-op-val">${Math.round(draft.opacity * 100)}%</span></div>
+          <input class="studio-range" type="range" min="20" max="100" value="${Math.round(draft.opacity * 100)}" data-act="draft-op" />
+        </div>
+      </div>
+
+      <div class="stk-detail-actions">
+        <button class="pill-btn wide" data-act="confirm-create-sticker" ${canAdd ? '' : 'disabled'}>Ajouter sur le bureau</button>
       </div>
     `;
   }
 
-  // Event delegation
+  function renderStickerInspector(s) {
+    const size = Math.round(s.width || 132);
+    const opPct = Math.round((s.opacity ?? 0.92) * 100);
+    const rot = Number(s.rotation || 0);
+
+    return `
+      <div class="stk-detail-head">
+        <input class="inline-title-input" type="text" value="${esc(s.name || 'Sticker')}" data-insp-name="${esc(s.id)}" />
+        <button class="danger-ghost-btn" data-stk-del="${esc(s.id)}">Supprimer</button>
+      </div>
+
+      <div class="preview-stage" id="insp-preview">
+        <div class="preview-inner">${window.renderStickerVisual(s)}</div>
+      </div>
+
+      <div class="studio-section">
+        <div class="studio-label">Animation</div>
+        <div class="pill-row">
+          ${window.STICKER_ANIMATIONS.map(
+            (a) => `<button class="seg-btn ${s.anim === a.id ? 'selected' : ''}" data-insp-anim="${a.id}">${a.label}</button>`
+          ).join('')}
+        </div>
+      </div>
+
+      ${
+        s.kind !== 'image'
+          ? `<div class="studio-section">
+              <div class="studio-label">Teinte</div>
+              <div class="swatch-row">
+                ${ACCENTS.map(
+                  (c) => `<button class="swatch ${(s.color || '').toLowerCase() === c.hex ? 'selected' : ''}" style="background:${c.hex}" data-insp-color="${c.hex}"></button>`
+                ).join('')}
+                <input type="color" class="color-picker" value="${esc(s.color || '#33ccff')}" data-act="insp-color-picker" />
+              </div>
+            </div>`
+          : ''
+      }
+
+      <div class="studio-section">
+        <div class="slider-head"><span class="studio-label" style="margin:0;">Taille</span><span class="slider-val" id="insp-sz-val">${size} px</span></div>
+        <input class="studio-range" type="range" min="70" max="360" value="${size}" data-insp-size="${esc(s.id)}" />
+      </div>
+
+      <div class="studio-section two-col">
+        <div>
+          <div class="slider-head"><span class="studio-label" style="margin:0;">Opacité</span><span class="slider-val" id="insp-op-val">${opPct}%</span></div>
+          <input class="studio-range" type="range" min="15" max="100" value="${opPct}" data-insp-op="${esc(s.id)}" />
+        </div>
+        <div>
+          <div class="slider-head">
+            <span class="studio-label" style="margin:0;">Rotation</span>
+            <span class="slider-val" id="insp-rot-val">${rot}°</span>
+          </div>
+          <input class="studio-range" type="range" min="-45" max="45" value="${rot}" data-insp-rot="${esc(s.id)}" />
+        </div>
+      </div>
+
+      <div class="stk-detail-actions">
+        <button class="studio-action-btn ${!state.locked ? 'editing-on' : ''}" style="flex:1;" data-act="toggle-edit">
+          ${!state.locked ? '✓ Terminer et verrouiller' : '✎ Déplacer sur le bureau (Mode personnalisation)'}
+        </button>
+      </div>
+    `;
+  }
+
+  function updateCreatorPreviewOnly() {
+    const box = document.getElementById('creator-preview');
+    if (!box) return;
+    box.innerHTML = `<div class="preview-inner">${window.renderStickerVisual({ ...draft, kind: creatorMode })}</div>`;
+  }
+
+  // Click handling
   root.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('[data-tab]');
-    if (tabBtn) {
-      activeTab = tabBtn.dataset.tab;
-      render();
-      return;
-    }
+    if (tabBtn) { activeTab = tabBtn.dataset.tab; render(); return; }
 
     const styleBtn = e.target.closest('[data-style-choice]');
-    if (styleBtn) {
-      state = await api.updateConfig({ appearance: { style: styleBtn.dataset.styleChoice } });
-      render();
-      return;
-    }
+    if (styleBtn) { state = await api.updateConfig({ appearance: { style: styleBtn.dataset.styleChoice } }); render(); return; }
 
     const shapeBtn = e.target.closest('[data-shape-choice]');
-    if (shapeBtn) {
-      state = await api.updateConfig({ appearance: { shape: shapeBtn.dataset.shapeChoice } });
-      render();
-      return;
-    }
+    if (shapeBtn) { state = await api.updateConfig({ appearance: { shape: shapeBtn.dataset.shapeChoice } }); render(); return; }
 
     const accBtn = e.target.closest('[data-accent]');
-    if (accBtn) {
-      state = await api.updateConfig({ appearance: { accent: accBtn.dataset.accent } });
-      render();
-      return;
-    }
+    if (accBtn) { state = await api.updateConfig({ appearance: { accent: accBtn.dataset.accent } }); render(); return; }
 
     const thBtn = e.target.closest('[data-theme-choice]');
-    if (thBtn) {
-      state = await api.updateConfig({ theme: thBtn.dataset.themeChoice });
+    if (thBtn) { state = await api.updateConfig({ theme: thBtn.dataset.themeChoice }); render(); return; }
+
+    // Select sticker card (ignore clicks directly on toggle switch)
+    if (!e.target.closest('[data-stk-toggle]')) {
+      const selCard = e.target.closest('[data-select-stk]');
+      if (selCard) {
+        selectedStickerId = selCard.dataset.selectStk;
+        stickerView = 'inspect';
+        render();
+        return;
+      }
+    }
+
+    const cmode = e.target.closest('[data-cmode]');
+    if (cmode) {
+      creatorMode = cmode.dataset.cmode;
+      draft.kind = creatorMode;
+      if (creatorMode === 'builtin') {
+        const b = window.BUILTIN_STICKERS[0];
+        draft.value = b.id; draft.name = b.name; draft.anim = b.defaultAnim;
+      } else if (creatorMode === 'text') {
+        draft.value = 'MINIMAL'; draft.name = 'MINIMAL'; draft.anim = 'none';
+      } else if (creatorMode === 'image') {
+        draft.value = ''; draft.srcUrl = ''; draft.name = ''; draft.anim = 'none';
+      }
       render();
       return;
     }
 
-    const cmodeBtn = e.target.closest('[data-cmode]');
-    if (cmodeBtn) {
-      creatorMode = cmodeBtn.dataset.cmode;
-      render();
-      return;
-    }
-
-    const builtinBtn = e.target.closest('[data-add-builtin]');
-    if (builtinBtn) {
-      const preset = window.BUILTIN_STICKERS.find((b) => b.id === builtinBtn.dataset.addBuiltin);
-      if (preset) {
-        state = await api.addSticker({
-          name: preset.name,
-          kind: 'builtin',
-          value: preset.id,
-          anim: preset.defaultAnim || 'float',
-          color: state.appearance?.accent || '#33ccff',
-          size: 136
-        });
+    const presetTile = e.target.closest('[data-pick-preset]');
+    if (presetTile) {
+      const b = window.BUILTIN_STICKERS.find((x) => x.id === presetTile.dataset.pickPreset);
+      if (b) {
+        draft.value = b.id;
+        draft.name = b.name;
+        draft.anim = b.defaultAnim;
         render();
       }
+      return;
+    }
+
+    const dAnim = e.target.closest('[data-draft-anim]');
+    if (dAnim) { draft.anim = dAnim.dataset.draftAnim; render(); return; }
+
+    const dCol = e.target.closest('[data-draft-color]');
+    if (dCol) { draft.color = dCol.dataset.draftColor; render(); return; }
+
+    const iAnim = e.target.closest('[data-insp-anim]');
+    if (iAnim && selectedStickerId) {
+      state = await api.updateSticker(selectedStickerId, { anim: iAnim.dataset.inspAnim });
+      render();
+      return;
+    }
+
+    const iCol = e.target.closest('[data-insp-color]');
+    if (iCol && selectedStickerId) {
+      state = await api.updateSticker(selectedStickerId, { color: iCol.dataset.inspColor });
+      render();
       return;
     }
 
     const delBtn = e.target.closest('[data-stk-del]');
     if (delBtn) {
       state = await api.deleteSticker(delBtn.dataset.stkDel);
+      selectedStickerId = state.stickers?.[0]?.id || null;
+      stickerView = selectedStickerId ? 'inspect' : 'create';
       render();
       return;
     }
@@ -364,97 +543,136 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     } else if (act === 'reset-pos') {
       state = await api.resetPositions();
       render();
+    } else if (act === 'open-creator') {
+      stickerView = 'create';
+      render();
     } else if (act === 'pick-image') {
       const res = await api.pickStickerImage();
       if (res) {
-        pickedImage = res;
+        draft.value = res.fileName;
+        draft.name = res.displayName;
+        draft.srcUrl = res.srcUrl;
         render();
       }
-    } else if (act === 'create-image-sticker' && pickedImage) {
-      const anim = document.getElementById('img-anim')?.value || 'none';
-      const size = Number(document.getElementById('img-size')?.value || 160);
-      state = await api.addSticker({
-        name: pickedImage.displayName,
-        kind: 'image',
-        value: pickedImage.fileName,
-        anim,
-        size
-      });
-      pickedImage = null;
-      render();
-    } else if (act === 'create-text-sticker') {
-      const val = document.getElementById('txt-val')?.value.trim();
-      if (!val) return;
-      const anim = document.getElementById('txt-anim')?.value || 'float';
-      const color = document.getElementById('txt-color')?.value || '#33ccff';
-      const size = Number(document.getElementById('txt-size')?.value || 150);
-      state = await api.addSticker({
-        name: val.slice(0, 20),
-        kind: 'text',
-        value: val,
-        anim,
-        color,
-        size
-      });
+    } else if (act === 'confirm-create-sticker') {
+      const payload = {
+        name: (creatorMode === 'text' ? draft.value : draft.name) || 'Sticker',
+        kind: creatorMode,
+        value: draft.value,
+        anim: draft.anim,
+        color: draft.color,
+        size: draft.size,
+        opacity: draft.opacity,
+        rotation: draft.rotation
+      };
+      if (creatorMode === 'image' && !draft.value) return;
+      if (creatorMode === 'text' && !String(draft.value || '').trim()) return;
+      state = await api.addSticker(payload);
+      selectedStickerId = state.stickers[state.stickers.length - 1]?.id || null;
+      stickerView = 'inspect';
       render();
     }
   });
 
+  // Change & live slider inputs
   root.addEventListener('change', async (e) => {
     const el = e.target;
     if (el.dataset.toggleKey) {
       const parts = el.dataset.toggleKey.split('.');
-      const checked = el.checked;
       if (parts[0] === 'widget') {
-        state = await api.updateConfig({ widgets: { [parts[1]]: { enabled: checked } } });
+        state = await api.updateConfig({ widgets: { [parts[1]]: { enabled: el.checked } } });
       } else if (parts[0] === 'display') {
-        state = await api.updateConfig({ display: { [parts[1]]: { [parts[2]]: checked } } });
+        state = await api.updateConfig({ display: { [parts[1]]: { [parts[2]]: el.checked } } });
       }
       render();
       return;
     }
-
     if (el.dataset.act === 'accent-picker') {
       state = await api.updateConfig({ appearance: { accent: el.value } });
       render();
       return;
     }
-
+    if (el.dataset.act === 'draft-color-picker') {
+      draft.color = el.value;
+      render();
+      return;
+    }
+    if (el.dataset.act === 'insp-color-picker' && selectedStickerId) {
+      state = await api.updateSticker(selectedStickerId, { color: el.value });
+      render();
+      return;
+    }
     if (el.dataset.stkToggle) {
       state = await api.updateSticker(el.dataset.stkToggle, { enabled: el.checked });
       render();
       return;
     }
-
-    if (el.dataset.stkAnim) {
-      state = await api.updateSticker(el.dataset.stkAnim, { anim: el.value });
+    if (el.dataset.inspName) {
+      state = await api.updateSticker(el.dataset.inspName, { name: el.value.trim() || 'Sticker' });
       render();
-      return;
     }
   });
 
   root.addEventListener('input', async (e) => {
     const el = e.target;
+    if (el.id === 'draft-text') {
+      draft.value = el.value;
+      draft.name = el.value.slice(0, 22);
+      updateCreatorPreviewOnly();
+      return;
+    }
     if (el.dataset.act === 'bg-opacity') {
-      const val = Number(el.value) / 100;
-      const lbl = el.previousElementSibling?.querySelector('strong');
-      if (lbl) lbl.textContent = `${el.value}%`;
-      state = await api.updateConfig({ appearance: { bgOpacity: val } });
+      const v = document.getElementById('val-bg-op');
+      if (v) v.textContent = `${el.value}%`;
+      state = await api.updateConfig({ appearance: { bgOpacity: Number(el.value) / 100 } });
       return;
     }
-    if (el.dataset.stkRot) {
-      state = await api.updateSticker(el.dataset.stkRot, { rotation: Number(el.value) });
+    if (el.dataset.act === 'draft-size') {
+      draft.size = Number(el.value);
+      const v = document.getElementById('draft-sz-val');
+      if (v) v.textContent = `${draft.size} px`;
       return;
     }
-    if (el.dataset.stkOp) {
-      state = await api.updateSticker(el.dataset.stkOp, { opacity: Number(el.value) / 100 });
+    if (el.dataset.act === 'draft-op') {
+      draft.opacity = Number(el.value) / 100;
+      const v = document.getElementById('draft-op-val');
+      if (v) v.textContent = `${el.value}%`;
+      updateCreatorPreviewOnly();
       return;
+    }
+    if (el.dataset.inspSize) {
+      const sz = Number(el.value);
+      const v = document.getElementById('insp-sz-val');
+      if (v) v.textContent = `${sz} px`;
+      state = await api.updateSticker(el.dataset.inspSize, { size: sz });
+      return;
+    }
+    if (el.dataset.inspOp) {
+      const op = Number(el.value) / 100;
+      const v = document.getElementById('insp-op-val');
+      if (v) v.textContent = `${el.value}%`;
+      state = await api.updateSticker(el.dataset.inspOp, { opacity: op });
+      const box = document.getElementById('insp-preview');
+      const cur = getSelectedSticker();
+      if (box && cur) box.innerHTML = `<div class="preview-inner">${window.renderStickerVisual(cur)}</div>`;
+      return;
+    }
+    if (el.dataset.inspRot) {
+      const r = Number(el.value);
+      const v = document.getElementById('insp-rot-val');
+      if (v) v.textContent = `${r}°`;
+      state = await api.updateSticker(el.dataset.inspRot, { rotation: r });
+      const box = document.getElementById('insp-preview');
+      const cur = getSelectedSticker();
+      if (box && cur) box.innerHTML = `<div class="preview-inner">${window.renderStickerVisual(cur)}</div>`;
     }
   });
 
   api.onConfigUpdated((newCfg) => {
+    const prevLocked = state.locked;
     state = newCfg;
     document.documentElement.setAttribute('data-theme', state.theme === 'light' ? 'light' : 'dark');
+    if (prevLocked !== state.locked) render();
   });
 
   render();

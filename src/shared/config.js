@@ -62,19 +62,19 @@ const DEFAULT_CONFIG = {
   },
   stickers: [
     {
-      id: 'stk-crystal',
-      name: 'Cristal Néon',
+      id: 'stk-orbit',
+      name: 'Anneaux Orbitaux',
       kind: 'builtin',
-      value: 'crystal',
-      anim: 'float',
-      opacity: 0.95,
+      value: 'orbit',
+      anim: 'spin',
+      opacity: 0.9,
       rotation: 0,
       color: '#33ccff',
       enabled: true,
-      x: 1350,
-      y: 62,
-      width: 136,
-      height: 136
+      x: 1368,
+      y: 54,
+      width: 128,
+      height: 128
     }
   ]
 };

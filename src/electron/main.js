@@ -279,6 +279,9 @@ function createStickerWindow(sticker) {
     onClosed: () => stickerWindows.delete(sticker.id)
   });
 
+  // Stickers are strictly click-through when locked: clicking them does NOTHING!
+  win.setIgnoreMouseEvents(Boolean(config.locked));
+
   stickerWindows.set(sticker.id, win);
   return win;
 }
@@ -292,15 +295,16 @@ function openStudioWindow(tab = 'style') {
   }
 
   const display = screen.getPrimaryDisplay().workArea;
-  const width = 760;
-  const height = 620;
+  const width = 880;
+  const height = 650;
   studioWin = new BrowserWindow({
     x: Math.round(display.x + (display.width - width) / 2),
     y: Math.round(display.y + (display.height - height) / 2),
     width,
     height,
-    minWidth: 640,
-    minHeight: 520,
+    minWidth: 740,
+    minHeight: 540,
+    show: false,
     title: 'Studio — Personnalisation & Stickers',
     backgroundColor: '#11111b',
     autoHideMenuBar: true,
@@ -315,6 +319,15 @@ function openStudioWindow(tab = 'style') {
 
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
   studioWin.loadFile(htmlPath, { query: { studio: '1', tab } });
+  studioWin.once('ready-to-show', () => {
+    if (!studioWin || studioWin.isDestroyed()) return;
+    studioWin.setAlwaysOnTop(true);
+    studioWin.show();
+    studioWin.focus();
+    setTimeout(() => {
+      if (studioWin && !studioWin.isDestroyed()) studioWin.setAlwaysOnTop(false);
+    }, 150);
+  });
   studioWin.on('closed', () => {
     studioWin = null;
   });
@@ -322,8 +335,17 @@ function openStudioWindow(tab = 'style') {
 
 function broadcastConfig() {
   const payload = getClientState();
-  for (const win of getAllDesktopWindows()) {
+  for (const win of windows.values()) {
     if (!win.isDestroyed()) {
+      win.setMovable(!config.locked);
+      win.setResizable(!config.locked);
+      win.webContents.send('config-updated', payload);
+    }
+  }
+  for (const win of stickerWindows.values()) {
+    if (!win.isDestroyed()) {
+      // Strictly click-through unless in Edit Mode (same personalization mode as widgets)
+      win.setIgnoreMouseEvents(Boolean(config.locked));
       win.setMovable(!config.locked);
       win.setResizable(!config.locked);
       win.webContents.send('config-updated', payload);
