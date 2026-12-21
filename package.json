@@ -1,0 +1,58 @@
+{
+  "name": "adwaita-desktop-widgets",
+  "version": "1.0.0",
+  "description": "Cross-platform Fedora/GNOME Adwaita desktop widgets (Stocks, Clock & Weather, System Monitor, Notes) for Windows, Linux, macOS, and Web.",
+  "main": "src/electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "web": "node src/web/server.js",
+    "build:win": "electron-builder --win",
+    "build:linux": "electron-builder --linux",
+    "build:mac": "electron-builder --mac"
+  },
+  "keywords": [
+    "widgets",
+    "desktop",
+    "gnome",
+    "fedora",
+    "adwaita",
+    "stocks",
+    "cross-platform",
+    "electron"
+  ],
+  "author": "HugoBirard",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.hugobirard.adwaitawidgets",
+    "productName": "Adwaita Widgets",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "linux": {
+      "category": "Utility",
+      "target": [
+        "AppImage",
+        "rpm",
+        "deb"
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    }
+  }
+}
