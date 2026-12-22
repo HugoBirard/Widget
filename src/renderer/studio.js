@@ -406,6 +406,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const id = reg.id;
     const info = WIDGET_INFO[id] || { icon: '◈', desc: '' };
     const isEnabled = Boolean(state.widgets?.[id]?.enabled);
+    const isTransparent = Boolean(state.widgets?.[id]?.transparent || (id === 'vinyl' && disp.vinyl?.frameless));
 
     let bodyHtml = '';
 
@@ -421,7 +422,6 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           ${chkRow('display.vinyl.showArtist',       'Nom de l\'artiste', vin.showArtist !== false)}
           ${chkRow('display.vinyl.showAlbum',        'Nom de l\'album', Boolean(vin.showAlbum))}
           ${chkRow('display.vinyl.showControls',     'Contrôles rapides (⏮ ▶ ⏭)', vin.showControls !== false)}
-          ${chkRow('display.vinyl.frameless',        'Mode flottant sans cadre', Boolean(vin.frameless), 'Pose le disque directement sur ton fond d\'écran')}
         </div>
         ${spinOn ? `
           <div class="sub-option-block">
@@ -457,7 +457,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         </div>
         <div class="toggle-grid">
           ${canSpin ? chkRow('display.media.spinCover', 'Rotation du vinyle', med.spinCover !== false) : ''}
-          ${cover !== 'none' ? chkRow('display.media.showAmbientBg', 'Fond ambiant flouté (album)', med.showAmbientBg !== false) : ''}
+          ${cover !== 'none' && !isTransparent ? chkRow('display.media.showAmbientBg', 'Fond ambiant flouté (album)', med.showAmbientBg !== false) : ''}
           ${chkRow('display.media.showTitle',     'Nom de la musique', med.showTitle !== false)}
           ${chkRow('display.media.showArtist',    'Nom de l\'artiste', med.showArtist !== false)}
           ${chkRow('display.media.showAlbum',     'Nom de l\'album', med.showAlbum !== false)}
@@ -539,6 +539,9 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
             <input type="checkbox" class="pro-switch" ${isEnabled ? 'checked' : ''} data-toggle-key="widget.${id}" title="Afficher / Masquer ce widget" />
           </div>
         </div>
+        <div class="transparent-mode-bar">
+          ${chkRow(`widgetProp.${id}.transparent`, '◌ Fenêtre transparente (sans fond ni cadre)', isTransparent, 'Pose ce widget directement sur ton fond d\'écran sans boîte opaque')}
+        </div>
         ${bodyHtml}
       </div>
     `;
@@ -571,13 +574,14 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         <div class="widget-toggle-grid">
           ${regList.map((w) => {
             const on = Boolean(state.widgets?.[w.id]?.enabled);
+            const trans = Boolean(state.widgets?.[w.id]?.transparent || (w.id === 'vinyl' && disp.vinyl?.frameless));
             const selected = selectedWidgetId === w.id;
             const info = WIDGET_INFO[w.id] || { icon: '◈', desc: '' };
             return `
               <div class="widget-card-toggle ${on ? 'is-on' : ''} ${selected ? 'is-selected' : ''}" data-select-widget="${esc(w.id)}">
                 <span class="widget-card-ico">${info.icon}</span>
                 <div class="toggle-copy">
-                  <span class="toggle-title">${esc(w.title)}</span>
+                  <span class="toggle-title">${esc(w.title)}${trans ? ' <span class="trans-mini-tag" title="Fenêtre transparente">◌</span>' : ''}</span>
                   <span class="toggle-sub">${esc(info.desc)}</span>
                 </div>
                 <input type="checkbox" class="pro-switch" ${on ? 'checked' : ''} data-toggle-key="widget.${w.id}" title="Activer / Désactiver" />
@@ -1694,6 +1698,14 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       } else if (parts[0] === 'widget') {
         selectedWidgetId = parts[1];
         state = await api.updateConfig({ widgets: { [parts[1]]: { enabled: el.checked } } });
+      } else if (parts[0] === 'widgetProp') {
+        const wid = parts[1];
+        const prop = parts[2];
+        const patch = { widgets: { [wid]: { [prop]: el.checked } } };
+        if (wid === 'vinyl' && prop === 'transparent') {
+          patch.display = { vinyl: { frameless: el.checked } };
+        }
+        state = await api.updateConfig(patch);
       } else if (parts[0] === 'display') {
         const patch = { display: { [parts[1]]: { [parts[2]]: el.checked } } };
         if (el.checked && state.widgets?.[parts[1]] && !state.widgets[parts[1]].enabled) {

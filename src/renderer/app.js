@@ -106,6 +106,24 @@ let state = null;
 const root = document.getElementById('root');
 const liveUpdaters = [];
 
+function isWidgetTransparent(cfg, widgetId) {
+  if (!cfg || !widgetId) return false;
+  if (cfg.widgets?.[widgetId]?.transparent) return true;
+  if (widgetId === 'vinyl' && cfg.display?.vinyl?.frameless) return true;
+  return false;
+}
+
+function applyTransparentClasses(cfg) {
+  if (singleWidget) {
+    document.body.classList.toggle('widget-transparent', isWidgetTransparent(cfg, singleWidget));
+  }
+  document.querySelectorAll('.widget-card[data-widget]').forEach((card) => {
+    const trans = isWidgetTransparent(cfg, card.dataset.widget);
+    card.classList.toggle('is-transparent', trans);
+    card.closest('.widget-frame')?.classList.toggle('is-transparent', trans);
+  });
+}
+
 function applyGlobalTheme(cfg) {
   const locked = cfg.locked !== false;
   const app = cfg.appearance || {};
@@ -123,6 +141,7 @@ function applyGlobalTheme(cfg) {
   document.body.classList.toggle('editing', !locked);
   document.body.classList.toggle('peeking', Boolean(cfg.peekMode));
   document.body.classList.toggle('media-playing', Boolean(cfg.mediaPlaying));
+  applyTransparentClasses(cfg);
   if (locked && document.activeElement && document.activeElement !== document.body) {
     try { document.activeElement.blur(); } catch {}
   }
@@ -1206,7 +1225,8 @@ function mountMediaWidget(container) {
     fbEl.classList.toggle('hidden', hasArt);
     sleeveImg.classList.toggle('hidden', !hasArt);
     sleeveFb.classList.toggle('hidden', hasArt);
-    ambientEl.classList.toggle('hidden', d.showAmbientBg === false || !hasArt);
+    const isTrans = isWidgetTransparent(state, 'media');
+    ambientEl.classList.toggle('hidden', isTrans || d.showAmbientBg === false || !hasArt);
 
     titleEl.textContent = info.title || 'Aucune lecture';
     artistEl.textContent = info.artist || '';
@@ -1366,7 +1386,8 @@ function mountVinylWidget(container) {
     const d = state.display?.vinyl || {};
     const info = lastInfo || { title: 'Aucune lecture', artist: 'Lance Spotify ou un média', album: '', playing: false, position: 0, duration: 0, artworkUrl: '' };
 
-    cardEl.classList.toggle('is-frameless', Boolean(d.frameless));
+    const isFrameless = isWidgetTransparent(state, 'vinyl');
+    cardEl.classList.toggle('is-frameless', isFrameless);
     const speedDur = d.spinSpeed === 'slow' ? '18s' : d.spinSpeed === 'fast' ? '5.5s' : '10.5s';
     recordEl.style.setProperty('--vinyl-dur', speedDur);
     recordEl.classList.toggle('is-spinning', d.spin !== false);
@@ -1388,7 +1409,7 @@ function mountVinylWidget(container) {
     }
     imgEl.classList.toggle('hidden', !hasArt);
     fbEl.classList.toggle('hidden', hasArt);
-    ambientEl.classList.toggle('hidden', Boolean(d.frameless) || !hasArt);
+    ambientEl.classList.toggle('hidden', isFrameless || !hasArt);
 
     const showT = d.showTitle !== false;
     const showA = d.showArtist !== false && Boolean(info.artist);
@@ -1684,6 +1705,7 @@ async function init() {
   if (singleWidget && mountMap[singleWidget]) {
     document.body.classList.add('single-mode');
     mountMap[singleWidget](root);
+    applyTransparentClasses(state);
     return;
   }
 
@@ -1710,6 +1732,7 @@ async function init() {
     const slot = document.getElementById(`slot-${id}`);
     if (slot && mountMap[id]) mountMap[id](slot);
   }
+  applyTransparentClasses(state);
 
   document.getElementById('open-studio').addEventListener('click', () => api.openStudio('style'));
   const toggleBtn = document.getElementById('theme-toggle');
