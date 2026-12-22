@@ -9,7 +9,7 @@ const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
 const { getMediaStatus, controlMedia } = require('../shared/media');
-const { getCatalogMeta, resolveCatalogItemAsync, queryCatalogAsync } = require('../shared/sticker-catalog');
+const { getCatalogMeta, resolveCatalogItemAsync, queryCatalogAsync, isAllowedStickerUrl } = require('../shared/sticker-catalog');
 
 const PORT = Number(process.env.PORT || 4173);
 const RENDERER_DIR = path.resolve(__dirname, '..', 'renderer');
@@ -28,8 +28,29 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8'
 };
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none';"
+};
+
+function isLocalOriginAllowed(req) {
+  const host = String(req.headers.host || '').trim().toLowerCase();
+  if (host && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return false;
+
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') return false;
+
+  const origin = String(req.headers.origin || '').trim().toLowerCase();
+  if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return false;
+
+  return true;
+}
+
 function sendJson(res, status, payload) {
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store'
   });
@@ -83,6 +104,11 @@ function createWebServer() {
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+
+      // Block DNS rebinding & cross-site CSRF on all mutating endpoints
+      if (['POST', 'PATCH', 'DELETE', 'PUT'].includes(req.method) && !isLocalOriginAllowed(req)) {
+        return sendJson(res, 403, { error: 'Forbidden cross-origin request' });
+      }
 
       if (url.pathname === '/api/config' && req.method === 'GET') {
         return sendJson(res, 200, formatWebConfig());
@@ -178,7 +204,7 @@ function createWebServer() {
       if (url.pathname === '/api/stickers/catalog' && req.method === 'POST') {
         const { itemId } = await readBody(req);
         const item = await resolveCatalogItemAsync(itemId);
-        if (item) {
+        if (item && isAllowedStickerUrl(item.u)) {
           config.stickers = [
             ...(config.stickers || []),
             {
@@ -351,7 +377,7 @@ function createWebServer() {
       }
 
       const ext = path.extname(resolved).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
       fs.createReadStream(resolved).pipe(res);
     } catch (err) {
       sendJson(res, 500, { error: err.message });

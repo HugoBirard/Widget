@@ -654,17 +654,25 @@ function buildSvgFilterDef(filterId, finish, color, glowPct, thumb, sharpenLevel
 
 window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   if (!sticker) return '';
-  const anim = thumb ? 'none' : (sticker.anim || 'none');
+  const escAttr = (v) =>
+    String(v || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const safeHex = (v, fb) => (/^#[0-9a-fA-F]{3,8}$/.test(String(v || '').trim()) ? String(v).trim() : fb);
+  const anim = thumb ? 'none' : (String(sticker.anim || 'none').replace(/[^a-z0-9-]/gi, '') || 'none');
   const rot = thumb ? 0 : Number(sticker.rotation || 0);
   const op = thumb ? 1 : (sticker.opacity ?? 0.96);
-  const color = sticker.color || '#33ccff';
-  const color2 = sticker.color2 || '#ffffff';
-  const finish = sticker.finish || 'clean';
+  const color = safeHex(sticker.color, '#33ccff');
+  const color2 = safeHex(sticker.color2, '#ffffff');
+  const finish = String(sticker.finish || 'clean').replace(/[^a-z0-9-]/gi, '') || 'clean';
   const glow = thumb ? 0 : Number(sticker.glow ?? 0);
   const speed = Math.max(0.4, Math.min(2.5, Number(sticker.speed ?? 1)));
   const flipX = Boolean(sticker.flipX);
   const flipY = Boolean(sticker.flipY);
-  const cropShape = sticker.cropShape || 'free';
+  const cropShape = ['free', 'rounded', 'circle', 'hex'].includes(sticker.cropShape) ? sticker.cropShape : 'free';
   const reactiveCls = sticker.reactive ? 'stk-reactive' : '';
   const sharpness = sticker.sharpness || (sticker.pixelated ? 'pixel' : 'auto');
   const isPixel = sharpness === 'pixel' || (sharpness === 'auto' && Boolean(sticker.pixelated));
@@ -680,9 +688,10 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
     const preset = window.BUILTIN_STICKERS.find((b) => b.id === sticker.value) || window.BUILTIN_STICKERS[0];
     inner = preset.svg(color, color2);
   } else if (sticker.kind === 'image') {
-    const src = sticker.srcUrl || sticker.value || '';
+    const rawSrc = String(sticker.srcUrl || sticker.value || '').trim();
+    const safeSrc = /^(https?:|file:|data:image\/|\/stickers\/)/i.test(rawSrc) ? escAttr(rawSrc) : '';
     const pixCls = isPixel ? ' is-pixelated' : (sharpness === 'hd' || sharpenLevel > 0 ? ' is-crisp-hd' : '');
-    inner = `<img class="sticker-img crop-${cropShape}${pixCls}" src="${src}" alt="" draggable="false" />`;
+    inner = `<img class="sticker-img crop-${cropShape}${pixCls}" src="${safeSrc}" alt="" draggable="false" />`;
   } else if (sticker.kind === 'text') {
     const safe = String(sticker.value || 'CYBER // 26')
       .replace(/&/g, '&amp;')

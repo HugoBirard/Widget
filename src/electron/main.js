@@ -314,6 +314,10 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, clic
 
   const win = new BrowserWindow(winOptions);
 
+  // Harden renderer: block arbitrary popups and external navigations
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+
   if (clickThrough) {
     win.setIgnoreMouseEvents(Boolean(config.locked));
   }
@@ -516,6 +520,8 @@ function openStudioWindow(tab = 'stickers') {
   });
 
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
+  studioWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  studioWin.webContents.on('will-navigate', (e) => e.preventDefault());
   studioWin.loadFile(htmlPath, { query: { studio: '1', tab } });
   studioWin.once('ready-to-show', () => bringStudioToFront());
   studioWin.on('blur', () => scheduleSurfaceRefresh());

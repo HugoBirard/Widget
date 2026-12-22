@@ -10,7 +10,7 @@ const os = require('os');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { dialog, screen, shell } = require('electron');
-const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta } = require('../../shared/sticker-catalog');
+const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta, isAllowedStickerUrl } = require('../../shared/sticker-catalog');
 
 const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
 const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
@@ -227,12 +227,13 @@ function createStickersModule(ctx) {
     const downloadUrl = /cdn\.shopify\.com/i.test(item.u)
       ? item.u.replace(/([?&])width=\d+/i, '$1width=1200')
       : item.u;
+    if (!isAllowedStickerUrl(downloadUrl)) return null;
     if (!fs.existsSync(libDest)) {
       try {
         const res = await fetch(downloadUrl, { headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' } });
         if (!res.ok) return null;
         const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length < 100) return null;
+        if (buf.length < 100 || buf.length > 10 * 1024 * 1024) return null;
         fs.writeFileSync(libDest, buf);
         // Automatically HD-upscale small static PNG/JPG catalog stickers (Splatoon, Street Art, B-SIDE) to ~960px!
         if (!item.px && !item.a && STATIC_UPSCALE_EXTS.has(ext.toLowerCase())) {

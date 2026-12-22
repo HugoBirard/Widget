@@ -7,6 +7,22 @@ const path = require('path');
 
 const CATALOG_PATH = path.join(__dirname, 'sticker-catalog.json');
 const SEVENTV_GQL_URL = 'https://7tv.io/v3/gql';
+const ALLOWED_STICKER_HOSTS = new Set([
+  'cdn.7tv.app',
+  'cdn.shopify.com',
+  'media.valorant-api.com',
+  'cdn.wikimg.net',
+  'raw.githubusercontent.com'
+]);
+
+function isAllowedStickerUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return parsed.protocol === 'https:' && ALLOWED_STICKER_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 const DEFAULT_LIVE_TOTAL = 1766240;
 
 const LIVE_LICENSES = [
@@ -796,6 +812,8 @@ async function queryCatalogAsync(params = {}) {
 module.exports = {
   LIVE_LICENSES,
   CATALOG_UNIVERSES,
+  ALLOWED_STICKER_HOSTS,
+  isAllowedStickerUrl,
   getCatalogMeta,
   getCatalogItem,
   resolveCatalogItemAsync,

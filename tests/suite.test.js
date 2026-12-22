@@ -15,7 +15,7 @@ const { getWeather } = require('../src/shared/weather');
 const { getQuotes } = require('../src/shared/finance');
 const { getMediaStatus } = require('../src/shared/media');
 const { createAutoGameModeWatcher } = require('../src/modules/gamemode');
-const { getCatalogMeta, queryCatalog, queryCatalogAsync } = require('../src/shared/sticker-catalog');
+const { getCatalogMeta, queryCatalog, queryCatalogAsync, isAllowedStickerUrl } = require('../src/shared/sticker-catalog');
 const { createWebServer } = require('../src/web/server');
 
 test.after(() => {
@@ -214,6 +214,32 @@ test('Web Server: full HTTP API parity & path-traversal protection', async () =>
     assert.equal(catHttp.status, 200);
     const catJson = await catHttp.json();
     assert.ok(catJson.total >= 100 && catJson.items.length >= 10);
+
+    // Security checks: HTTPS CDN allowlist, security headers & anti-CSRF Origin/Sec-Fetch-Site blocking
+    assert.equal(isAllowedStickerUrl('https://cdn.7tv.app/emote/abc/3x.webp'), true);
+    assert.equal(isAllowedStickerUrl('https://cdn.shopify.com/s/files/test.png'), true);
+    assert.equal(isAllowedStickerUrl('http://cdn.7tv.app/emote/abc/3x.webp'), false);
+    assert.equal(isAllowedStickerUrl('https://evil.example.com/payload.png'), false);
+    assert.equal(isAllowedStickerUrl('http://127.0.0.1:4173/api/config'), false);
+    assert.equal(isAllowedStickerUrl('javascript:alert(1)'), false);
+
+    assert.equal(idx.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(idx.headers.get('x-frame-options'), 'DENY');
+    assert.ok((idx.headers.get('content-security-policy') || '').includes("script-src 'self'"));
+
+    const csrfOrigin = await fetch(`${baseUrl}/api/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example.com' },
+      body: JSON.stringify({ city: 'Hacked' })
+    });
+    assert.equal(csrfOrigin.status, 403);
+
+    const csrfFetchSite = await fetch(`${baseUrl}/api/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' },
+      body: JSON.stringify({ city: 'Hacked' })
+    });
+    assert.equal(csrfFetchSite.status, 403);
   } finally {
     server.close();
   }
