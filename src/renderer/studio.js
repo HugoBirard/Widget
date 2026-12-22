@@ -13,15 +13,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     kind: 'builtin',
     value: 'jinx-cloud',
     name: 'Nuage Jinx',
-    anim: 'bob',
-    finish: 'vinyl-white',
+    anim: 'none',
+    finish: 'white-outline',
     color: '#ff2e97',
     color2: '#33ccff',
-    glow: 30,
+    glow: 0,
     speed: 1,
     flipX: false,
-    size: 148,
-    opacity: 0.95,
+    size: 152,
+    opacity: 0.98,
     rotation: 0,
     srcUrl: ''
   };
@@ -555,8 +555,14 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
       <div class="studio-section two-col">
         <div>
-          <div class="slider-head"><span class="studio-label" style="margin:0;">Glow Néon</span><span class="slider-val" id="draft-glow-val">${Math.round(draft.glow)}%</span></div>
-          <input class="studio-range" type="range" min="0" max="100" value="${Math.round(draft.glow)}" data-act="draft-glow" />
+          <label class="toggle-row" style="margin-bottom:6px;">
+            <span>✦ Lueur Néon (optionnel)</span>
+            <input type="checkbox" class="pro-switch" ${Number(draft.glow || 0) > 0 ? 'checked' : ''} data-act="draft-neon-toggle" />
+          </label>
+          ${Number(draft.glow || 0) > 0 ? `
+            <div class="slider-head"><span class="studio-label" style="margin:0;">Intensité</span><span class="slider-val" id="draft-glow-val">${Math.round(draft.glow)}%</span></div>
+            <input class="studio-range" type="range" min="10" max="100" value="${Math.round(draft.glow)}" data-act="draft-glow" />
+          ` : ''}
         </div>
         <div>
           <div class="slider-head"><span class="studio-label" style="margin:0;">Vitesse anim</span><span class="slider-val" id="draft-spd-val">${Number(draft.speed).toFixed(1)}×</span></div>
@@ -667,8 +673,14 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
       <div class="studio-section two-col">
         <div>
-          <div class="slider-head"><span class="studio-label" style="margin:0;">Glow Néon</span><span class="slider-val" id="insp-glow-val">${glow}%</span></div>
-          <input class="studio-range" type="range" min="0" max="100" value="${glow}" data-insp-glow="${esc(s.id)}" />
+          <label class="toggle-row" style="margin-bottom:6px;">
+            <span>✦ Lueur Néon (optionnel)</span>
+            <input type="checkbox" class="pro-switch" ${glow > 0 ? 'checked' : ''} data-insp-neon-toggle="${esc(s.id)}" />
+          </label>
+          ${glow > 0 ? `
+            <div class="slider-head"><span class="studio-label" style="margin:0;">Intensité</span><span class="slider-val" id="insp-glow-val">${glow}%</span></div>
+            <input class="studio-range" type="range" min="10" max="100" value="${glow}" data-insp-glow="${esc(s.id)}" />
+          ` : ''}
         </div>
         <div>
           <div class="slider-head"><span class="studio-label" style="margin:0;">Vitesse anim</span><span class="slider-val" id="insp-spd-val">${spd.toFixed(1)}×</span></div>
@@ -1013,6 +1025,16 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     }
     if (el.dataset.act === 'insp-color2-picker' && selectedStickerId) {
       state = await api.updateSticker(selectedStickerId, { color2: el.value });
+      render();
+      return;
+    }
+    if (el.dataset.act === 'draft-neon-toggle') {
+      draft.glow = el.checked ? 35 : 0;
+      render();
+      return;
+    }
+    if (el.dataset.inspNeonToggle) {
+      state = await api.updateSticker(el.dataset.inspNeonToggle, { glow: el.checked ? 35 : 0 });
       render();
       return;
     }

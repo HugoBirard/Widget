@@ -21,11 +21,12 @@ window.STICKER_CATEGORIES = [
 ];
 
 window.STICKER_FINISHES = [
-  { id: 'vinyl-white', label: 'Vinyle Blanc' },
-  { id: 'vinyl-color', label: 'Vinyle Néon' },
-  { id: 'vinyl-dark',  label: 'Vinyle Sombre' },
-  { id: 'clean',       label: 'Transparent' },
-  { id: 'glass',       label: 'Badge Verre' }
+  { id: 'white-outline', label: 'Contour Blanc' },
+  { id: 'clean',         label: 'Sans contour' },
+  { id: 'vinyl-white',   label: 'Vinyle + Ombre' },
+  { id: 'vinyl-color',   label: 'Contour Couleur' },
+  { id: 'vinyl-dark',    label: 'Contour Sombre' },
+  { id: 'glass',         label: 'Badge Verre' }
 ];
 
 window.STICKER_ANIMATIONS = [
@@ -582,25 +583,25 @@ window.BUILTIN_STICKERS = [
 function buildStickerFilter(finish, color, glowPct) {
   const parts = [];
   const strokeCol =
-    finish === 'vinyl-white' ? '#f8fafc' :
-    finish === 'vinyl-color' ? color :
-    finish === 'vinyl-dark'  ? '#0d0d16' : null;
+    finish === 'white-outline' ? '#ffffff' :
+    finish === 'vinyl-white'   ? '#f8fafc' :
+    finish === 'vinyl-color'   ? color :
+    finish === 'vinyl-dark'    ? '#0d0d16' : null;
 
   if (strokeCol) {
-    // 8-direction die-cut vinyl border hugging the exact alpha silhouette + realistic lift shadow
-    const d = 2.4;
-    const dd = 1.8;
-    parts.push(
-      `drop-shadow(${d}px 0 0 ${strokeCol})`,
-      `drop-shadow(-${d}px 0 0 ${strokeCol})`,
-      `drop-shadow(0 ${d}px 0 ${strokeCol})`,
-      `drop-shadow(0 -${d}px 0 ${strokeCol})`,
-      `drop-shadow(${dd}px ${dd}px 0 ${strokeCol})`,
-      `drop-shadow(-${dd}px ${dd}px 0 ${strokeCol})`,
-      `drop-shadow(${dd}px -${dd}px 0 ${strokeCol})`,
-      `drop-shadow(-${dd}px -${dd}px 0 ${strokeCol})`,
-      `drop-shadow(0 5px 10px rgba(0, 0, 0, 0.55))`
-    );
+    // Smooth 16-angle circular contour hugging the exact organic silhouette with zero jagged corners
+    const radius = finish === 'white-outline' ? 2.6 : 2.5;
+    const steps = 16;
+    for (let i = 0; i < steps; i++) {
+      const angle = (i * 2 * Math.PI) / steps;
+      const dx = (Math.cos(angle) * radius).toFixed(2);
+      const dy = (Math.sin(angle) * radius).toFixed(2);
+      parts.push(`drop-shadow(${dx}px ${dy}px 0 ${strokeCol})`);
+    }
+    // Only add dark lift shadow on vinyl-* finishes (keep white-outline 100% pure & flat!)
+    if (finish.startsWith('vinyl')) {
+      parts.push('drop-shadow(0 5px 10px rgba(0, 0, 0, 0.5))');
+    }
   }
 
   const g = Math.max(0, Math.min(100, Number(glowPct ?? 0)));
@@ -641,8 +642,8 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
     inner = `<div class="sticker-text-pro" style="--stk-color:${color};--stk-color2:${color2}">${safe}</div>`;
   }
 
-  const filterCss = thumb && finish.startsWith('vinyl')
-    ? `drop-shadow(1px 0 0 ${finish === 'vinyl-color' ? color : '#f8fafc'}) drop-shadow(-1px 0 0 ${finish === 'vinyl-color' ? color : '#f8fafc'}) drop-shadow(0 1px 0 ${finish === 'vinyl-color' ? color : '#f8fafc'}) drop-shadow(0 -1px 0 ${finish === 'vinyl-color' ? color : '#f8fafc'})`
+  const filterCss = thumb && (finish === 'white-outline' || finish.startsWith('vinyl'))
+    ? `drop-shadow(1px 0 0 ${finish === 'vinyl-color' ? color : '#ffffff'}) drop-shadow(-1px 0 0 ${finish === 'vinyl-color' ? color : '#ffffff'}) drop-shadow(0 1px 0 ${finish === 'vinyl-color' ? color : '#ffffff'}) drop-shadow(0 -1px 0 ${finish === 'vinyl-color' ? color : '#ffffff'})`
     : buildStickerFilter(finish, color, glow);
 
   const stageTransform = `rotate(${rot}deg)${flipX ? ' scaleX(-1)' : ''}`;

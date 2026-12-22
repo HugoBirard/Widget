@@ -174,11 +174,11 @@ function createStickersModule(ctx) {
       name: displayName || 'Sticker',
       kind: 'image',
       value: destName,
-      anim: 'bob',
+      anim: 'none',
       finish: 'clean',
-      glow: 15,
-      size: 160,
-      opacity: 0.98
+      glow: 0,
+      size: 165,
+      opacity: 1
     });
   }
 
@@ -220,13 +220,13 @@ function createStickersModule(ctx) {
       name: sticker.name || 'Sticker',
       kind: sticker.kind || 'builtin',
       value: sticker.value || 'jinx-cloud',
-      anim: sticker.anim || 'bob',
-      finish: sticker.finish || 'vinyl-white',
-      opacity: sticker.opacity ?? 0.95,
+      anim: sticker.anim || 'none',
+      finish: sticker.finish || 'white-outline',
+      opacity: sticker.opacity ?? 0.96,
       rotation: Number(sticker.rotation || 0),
       color: sticker.color || '#ff2e97',
       color2: sticker.color2 || '#33ccff',
-      glow: Number(sticker.glow ?? 30),
+      glow: Number(sticker.glow ?? 0),
       speed: Number(sticker.speed ?? 1),
       flipX: Boolean(sticker.flipX),
       cropShape: sticker.cropShape || 'free',
