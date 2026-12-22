@@ -257,6 +257,25 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         </div>
         <input class="studio-range" type="range" min="25" max="100" value="${opPct}" data-act="bg-opacity" />
       </div>
+
+      <div class="studio-section">
+        <div class="studio-label">Profils & Presets en 1 clic</div>
+        <div class="profile-grid">
+          ${(state.builtinProfiles || []).map(
+            (p) => `<button class="seg-btn" data-apply-profile="${esc(p.id)}">✦ ${esc(p.name)}</button>`
+          ).join('')}
+          ${(state.profiles || []).map(
+            (p) => `<span class="custom-prof-pill">
+              <button class="seg-btn" data-apply-profile="${esc(p.id)}">★ ${esc(p.name)}</button>
+              <button class="prof-del-btn" data-del-profile="${esc(p.id)}" title="Supprimer ce profil">×</button>
+            </span>`
+          ).join('')}
+        </div>
+        <div class="inline-form" style="margin-top:8px;">
+          <input class="text-input" id="new-profile-name" type="text" placeholder="Nom du profil (ex: Mon Setup Perso)" />
+          <button class="pill-btn" data-act="save-profile">Sauvegarder actuel</button>
+        </div>
+      </div>
     `;
   }
 
@@ -274,28 +293,39 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
     return `
       <h2 class="studio-heading">Choix d'affichage & Widgets</h2>
-      <p class="studio-hint">Active les widgets que tu veux sur ton bureau (7 modules disponibles).</p>
+      <p class="studio-hint">Active les widgets que tu veux sur ton bureau (9 modules disponibles).</p>
 
       <div class="studio-section">
         <div class="studio-label">Widgets actifs</div>
         <div class="toggle-grid">
-          ${chk('widget.clock',    'Horloge & Météo', Boolean(state.widgets?.clock?.enabled))}
-          ${chk('widget.stocks',   'Bourse & Crypto', Boolean(state.widgets?.stocks?.enabled))}
-          ${chk('widget.system',   'Monitoring Système', Boolean(state.widgets?.system?.enabled))}
-          ${chk('widget.notes',    'Notes & To-Do', Boolean(state.widgets?.notes?.enabled))}
-          ${chk('widget.pomodoro', 'Focus & Pomodoro', Boolean(state.widgets?.pomodoro?.enabled))}
-          ${chk('widget.launcher', 'Raccourcis Rapides', Boolean(state.widgets?.launcher?.enabled))}
-          ${chk('widget.quote',    'Objectif & Inspiration', Boolean(state.widgets?.quote?.enabled))}
+          ${chk('widget.clock',     'Horloge & Météo', Boolean(state.widgets?.clock?.enabled))}
+          ${chk('widget.stocks',    'Bourse & Crypto', Boolean(state.widgets?.stocks?.enabled))}
+          ${chk('widget.system',    'Monitoring Système', Boolean(state.widgets?.system?.enabled))}
+          ${chk('widget.notes',     'Notes & To-Do', Boolean(state.widgets?.notes?.enabled))}
+          ${chk('widget.pomodoro',  'Focus & Pomodoro', Boolean(state.widgets?.pomodoro?.enabled))}
+          ${chk('widget.launcher',  'Raccourcis Rapides', Boolean(state.widgets?.launcher?.enabled))}
+          ${chk('widget.quote',     'Objectif & Inspiration', Boolean(state.widgets?.quote?.enabled))}
+          ${chk('widget.media',     'Lecteur Média / Spotify', Boolean(state.widgets?.media?.enabled))}
+          ${chk('widget.countdown', 'Deadlines & Compteur', Boolean(state.widgets?.countdown?.enabled))}
+        </div>
+      </div>
+
+      <div class="studio-section">
+        <div class="studio-label">Options intelligentes</div>
+        <div class="toggle-grid">
+          ${chk('root.autoGameMode', 'Mode Jeu auto (Valorant / Steam)', state.autoGameMode !== false)}
+          ${chk('root.snapToGrid',   'Grille magnétique (Snap-to-grid)', state.snapToGrid !== false)}
         </div>
       </div>
 
       <div class="studio-section">
         <div class="studio-label">Horloge & Météo</div>
         <div class="toggle-grid">
-          ${chk('display.clock.format24h',   'Format 24 heures', clk.format24h !== false)}
-          ${chk('display.clock.showSeconds', 'Secondes', clk.showSeconds !== false)}
-          ${chk('display.clock.showDate',    'Date', clk.showDate !== false)}
-          ${chk('display.clock.showWeather', 'Bloc météo', clk.showWeather !== false)}
+          ${chk('display.clock.format24h',    'Format 24 heures', clk.format24h !== false)}
+          ${chk('display.clock.showSeconds',  'Secondes', clk.showSeconds !== false)}
+          ${chk('display.clock.showDate',     'Date', clk.showDate !== false)}
+          ${chk('display.clock.showWeather',  'Bloc météo', clk.showWeather !== false)}
+          ${chk('display.clock.showForecast', 'Prévisions 5 jours', Boolean(clk.showForecast))}
         </div>
       </div>
 
@@ -351,6 +381,13 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
               <div class="stk-master-sub">Intouchables hors mode personnalisation</div>
             </div>
             <button class="pill-btn" data-act="open-creator">+ Nouveau</button>
+          </div>
+
+          <div class="stk-pack-bar">
+            <span class="stk-pack-lbl">Packs :</span>
+            <button class="cat-pill" data-apply-pack="arcane">Arcane</button>
+            <button class="cat-pill" data-apply-pack="tokyo">Tokyo</button>
+            <button class="cat-pill" data-apply-pack="minimal">Minimal</button>
           </div>
 
           <div class="stk-card-list">
@@ -533,7 +570,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     return `
       <div class="stk-detail-head">
         <input class="inline-title-input" type="text" value="${esc(s.name || 'Sticker')}" data-insp-name="${esc(s.id)}" />
-        <button class="danger-ghost-btn" data-stk-del="${esc(s.id)}">Supprimer</button>
+        <div style="display:flex;gap:5px;align-items:center;">
+          <button class="seg-btn" data-stk-reorder="${esc(s.id)}:up" title="Monter dans la liste">↑</button>
+          <button class="seg-btn" data-stk-reorder="${esc(s.id)}:down" title="Descendre dans la liste">↓</button>
+          <button class="seg-btn" data-stk-dup="${esc(s.id)}" title="Dupliquer ce sticker">❐ Dupliquer</button>
+          <button class="danger-ghost-btn" data-stk-del="${esc(s.id)}">Supprimer</button>
+        </div>
       </div>
 
       <div class="preview-stage" id="insp-preview">
@@ -547,8 +589,26 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
             (f) => `<button class="seg-btn ${curFinish === f.id ? 'selected' : ''}" data-insp-finish="${f.id}">${f.label}</button>`
           ).join('')}
           <button class="seg-btn ${s.flipX ? 'selected' : ''}" data-act="insp-flip" title="Retourner horizontalement">⇄ Miroir</button>
+          <button class="seg-btn ${s.reactive ? 'selected' : ''}" data-act="insp-reactive" title="S'anime davantage quand la musique joue">♪ Réactif musique</button>
         </div>
       </div>
+      ${
+        s.kind === 'image'
+          ? `<div class="studio-section">
+              <div class="studio-label">Recadrage / Masque de forme</div>
+              <div class="pill-row">
+                ${[
+                  { id: 'free', label: 'Libre' },
+                  { id: 'rounded', label: 'Arrondi' },
+                  { id: 'circle', label: 'Rond' },
+                  { id: 'hex', label: 'Hexagone' }
+                ].map(
+                  (m) => `<button class="seg-btn ${(s.cropShape || 'free') === m.id ? 'selected' : ''}" data-insp-crop="${m.id}">${m.label}</button>`
+                ).join('')}
+              </div>
+            </div>`
+          : ''
+      }
 
       <div class="studio-section">
         <div class="studio-label">Animation</div>
@@ -761,6 +821,52 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
+    const dupBtn = e.target.closest('[data-stk-dup]');
+    if (dupBtn && typeof api.duplicateSticker === 'function') {
+      state = await api.duplicateSticker(dupBtn.dataset.stkDup);
+      selectedStickerId = state.stickers?.[state.stickers.length - 1]?.id || selectedStickerId;
+      render();
+      return;
+    }
+
+    const reordBtn = e.target.closest('[data-stk-reorder]');
+    if (reordBtn && typeof api.reorderSticker === 'function') {
+      const [id, dir] = reordBtn.dataset.stkReorder.split(':');
+      state = await api.reorderSticker(id, dir);
+      render();
+      return;
+    }
+
+    const packBtn = e.target.closest('[data-apply-pack]');
+    if (packBtn && typeof api.applyStickerPack === 'function') {
+      state = await api.applyStickerPack(packBtn.dataset.applyPack);
+      selectedStickerId = state.stickers?.[0]?.id || null;
+      stickerView = selectedStickerId ? 'inspect' : 'create';
+      render();
+      return;
+    }
+
+    const cropBtn = e.target.closest('[data-insp-crop]');
+    if (cropBtn && selectedStickerId) {
+      state = await api.updateSticker(selectedStickerId, { cropShape: cropBtn.dataset.inspCrop });
+      render();
+      return;
+    }
+
+    const applyProf = e.target.closest('[data-apply-profile]');
+    if (applyProf && typeof api.applyProfile === 'function') {
+      state = await api.applyProfile(applyProf.dataset.applyProfile);
+      render();
+      return;
+    }
+
+    const delProf = e.target.closest('[data-del-profile]');
+    if (delProf && typeof api.deleteProfile === 'function') {
+      state = await api.deleteProfile(delProf.dataset.delProfile);
+      render();
+      return;
+    }
+
     const actBtn = e.target.closest('[data-act]');
     if (!actBtn) return;
     const act = actBtn.dataset.act;
@@ -783,6 +889,17 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         state = await api.updateSticker(selectedStickerId, { flipX: !cur.flipX });
         render();
       }
+    } else if (act === 'insp-reactive' && selectedStickerId) {
+      const cur = getSelectedSticker();
+      if (cur) {
+        state = await api.updateSticker(selectedStickerId, { reactive: !cur.reactive });
+        render();
+      }
+    } else if (act === 'save-profile' && typeof api.saveProfile === 'function') {
+      const inp = document.getElementById('new-profile-name');
+      const name = inp ? inp.value.trim() : '';
+      state = await api.saveProfile(name || 'Mon Setup Perso');
+      render();
     } else if (act === 'pick-image') {
       const res = await api.pickStickerImage();
       if (res) {
@@ -826,7 +943,9 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     }
     if (el.dataset.toggleKey) {
       const parts = el.dataset.toggleKey.split('.');
-      if (parts[0] === 'widget') {
+      if (parts[0] === 'root') {
+        state = await api.updateConfig({ [parts[1]]: el.checked });
+      } else if (parts[0] === 'widget') {
         state = await api.updateConfig({ widgets: { [parts[1]]: { enabled: el.checked } } });
       } else if (parts[0] === 'display') {
         // Also auto-enable the widget if the user toggles one of its display options ON while it was off!

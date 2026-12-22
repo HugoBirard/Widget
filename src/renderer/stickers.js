@@ -623,6 +623,8 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   const glow = thumb ? Math.min(25, Number(sticker.glow ?? 0)) : Number(sticker.glow ?? 0);
   const speed = Math.max(0.4, Math.min(2.5, Number(sticker.speed ?? 1)));
   const flipX = Boolean(sticker.flipX);
+  const cropShape = sticker.cropShape || 'free';
+  const reactiveCls = sticker.reactive ? 'stk-reactive' : '';
 
   let inner = '';
   if (sticker.kind === 'builtin') {
@@ -630,7 +632,7 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
     inner = preset.svg(color, color2);
   } else if (sticker.kind === 'image') {
     const src = sticker.srcUrl || sticker.value || '';
-    inner = `<img class="sticker-img" src="${src}" alt="" draggable="false" />`;
+    inner = `<img class="sticker-img crop-${cropShape}" src="${src}" alt="" draggable="false" />`;
   } else if (sticker.kind === 'text') {
     const safe = String(sticker.value || 'CYBER // 26')
       .replace(/&/g, '&amp;')
@@ -647,7 +649,7 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   const finishCls = finish === 'glass' ? 'finish-glass' : '';
 
   return `
-    <div class="sticker-stage" style="opacity:${op}; transform:${stageTransform};">
+    <div class="sticker-stage ${reactiveCls}" style="opacity:${op}; transform:${stageTransform};">
       <div class="sticker-anim anim-${anim} ${finishCls}" style="--stk-color:${color}; --stk-color2:${color2}; --stk-speed:${speed};">
         <div class="sticker-fx" style="filter:${filterCss};">
           ${inner}

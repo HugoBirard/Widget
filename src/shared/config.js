@@ -23,11 +23,18 @@ const DEFAULT_CONFIG = {
   theme: 'dark', // 'dark' | 'light'
   locked: true,  // Locked by default: movable only in Edit Mode
   gameMode: false,
+  autoGameMode: true, // Auto-pause widgets & stickers while a game is running (Valorant, Steam, etc.)
+  snapToGrid: true,   // Magnetic 8px grid & edge alignment in Edit Mode
   modules: {
-    widgets: true,   // Module Widgets (Horloge, Bourse, Système, Notes, Pomodoro, Raccourcis, Citation)
-    stickers: true   // Module Stickers décoratifs (vectoriels, GIF/images, texte néon)
+    widgets: true,   // Module Widgets (9 widgets bureau)
+    stickers: true   // Module Stickers décoratifs (30 SVG + GIF/images + texte néon)
   },
   city: 'Paris',
+  countdowns: [
+    { id: 'cd1', label: 'Soutenance / Rendu EPITA', date: '2027-01-15', color: '#33ccff' },
+    { id: 'cd2', label: 'Vacances d\'hiver',         date: '2027-02-20', color: '#cba6f7' }
+  ],
+  profiles: [],
   stocks: ['NVDA', 'AAPL', 'MSFT', '^GSPC', '^FCHI', 'BTC-USD'],
   notes: [
     { id: 'n1', text: 'Bienvenue sur Hypr / Adwaita Widgets', done: true },
@@ -58,7 +65,8 @@ const DEFAULT_CONFIG = {
       format24h: true,
       showSeconds: true,
       showDate: true,
-      showWeather: true
+      showWeather: true,
+      showForecast: false
     },
     stocks: {
       showSparkline: true,
@@ -85,8 +93,10 @@ const DEFAULT_CONFIG = {
     stocks:   { enabled: true,  x: 22,   y: 494, width: 332, height: 422 },
     notes:    { enabled: false, x: 1180, y: 44,  width: 332, height: 290 },
     pomodoro: { enabled: false, x: 820,  y: 44,  width: 310, height: 245 },
-    launcher: { enabled: false, x: 820,  y: 300, width: 332, height: 205 },
-    quote:    { enabled: false, x: 820,  y: 516, width: 340, height: 190 }
+    launcher:  { enabled: false, x: 820,  y: 300, width: 332, height: 205 },
+    quote:     { enabled: false, x: 820,  y: 516, width: 340, height: 190 },
+    media:     { enabled: false, x: 370,  y: 266, width: 332, height: 168 },
+    countdown: { enabled: false, x: 370,  y: 448, width: 332, height: 190 }
   },
   stickers: [
     {
@@ -138,6 +148,8 @@ function loadConfig() {
       if (Array.isArray(parsed.stocks)) merged.stocks = parsed.stocks;
       if (Array.isArray(parsed.notes)) merged.notes = parsed.notes;
       if (Array.isArray(parsed.shortcuts)) merged.shortcuts = parsed.shortcuts;
+      if (Array.isArray(parsed.countdowns)) merged.countdowns = parsed.countdowns;
+      if (Array.isArray(parsed.profiles)) merged.profiles = parsed.profiles;
       return merged;
     }
   } catch (err) {

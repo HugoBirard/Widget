@@ -1,4 +1,4 @@
-// Zero-API-key live weather via Open-Meteo (geocoding + forecast)
+// Zero-API-key live weather via Open-Meteo (geocoding + current + 5-day forecast)
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const weatherCache = new Map();
 
@@ -26,6 +26,8 @@ const WMO_LABELS = {
   99: { label: 'Orage violent', icon: '⛈️' }
 };
 
+const DAY_SHORT_FR = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+
 function decodeWmo(code, isDay) {
   if (code === 0 && isDay === 0) return { label: 'Nuit claire', icon: '🌙' };
   if ((code === 1 || code === 2) && isDay === 0) return { label: 'Nuit nuageuse', icon: '☁️' };
@@ -50,7 +52,7 @@ async function getWeather(city = 'Paris', forceRefresh = false) {
     const wxUrl =
       `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}` +
       `&current=temperature_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,relative_humidity_2m` +
-      `&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`;
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`;
 
     const wxRes = await fetch(wxUrl, { signal: AbortSignal.timeout(8000) });
     if (!wxRes.ok) throw new Error(`Weather HTTP ${wxRes.status}`);
@@ -59,6 +61,20 @@ async function getWeather(city = 'Paris', forceRefresh = false) {
     const cur = wx.current || {};
     const daily = wx.daily || {};
     const decoded = decodeWmo(cur.weather_code, cur.is_day);
+
+    const times = Array.isArray(daily.time) ? daily.time : [];
+    const forecast = times.slice(0, 5).map((iso, i) => {
+      const d = new Date(`${iso}T12:00:00`);
+      const dec = decodeWmo(daily.weather_code?.[i], 1);
+      return {
+        date: iso,
+        day: i === 0 ? 'Auj.' : DAY_SHORT_FR[d.getDay()] || iso.slice(5),
+        icon: dec.icon,
+        label: dec.label,
+        min: daily.temperature_2m_min?.[i] !== undefined ? Math.round(daily.temperature_2m_min[i]) : null,
+        max: daily.temperature_2m_max?.[i] !== undefined ? Math.round(daily.temperature_2m_max[i]) : null
+      };
+    });
 
     const result = {
       city: loc.name,
@@ -71,6 +87,7 @@ async function getWeather(city = 'Paris', forceRefresh = false) {
       max: daily.temperature_2m_max?.[0] !== undefined ? Math.round(daily.temperature_2m_max[0]) : null,
       label: decoded.label,
       icon: decoded.icon,
+      forecast,
       updatedAt: Date.now(),
       error: null
     };
@@ -85,6 +102,7 @@ async function getWeather(city = 'Paris', forceRefresh = false) {
       temp: null,
       label: 'Hors ligne',
       icon: '☁️',
+      forecast: [],
       updatedAt: Date.now(),
       error: err.message
     };

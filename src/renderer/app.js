@@ -35,6 +35,9 @@ const api = window.widgetAPI || {
     })).json(),
   deleteSticker: async (id) =>
     (await fetch(`/api/stickers/${encodeURIComponent(id)}`, { method: 'DELETE' })).json(),
+  duplicateSticker: async () => api.getConfig(),
+  reorderSticker: async () => api.getConfig(),
+  applyStickerPack: async () => api.getConfig(),
   getStocks: async (symbols, force = false) => {
     const q = new URLSearchParams();
     if (symbols?.length) q.set('symbols', symbols.join(','));
@@ -48,6 +51,11 @@ const api = window.widgetAPI || {
     return (await fetch(`/api/weather?${q}`)).json();
   },
   getSystem: async () => (await fetch('/api/system')).json(),
+  getMedia: async () => ({ title: 'Mode Web', artist: 'Disponible sur l\'app Desktop', source: '', playing: false }),
+  controlMedia: async () => false,
+  saveProfile: async () => api.getConfig(),
+  applyProfile: async () => api.getConfig(),
+  deleteProfile: async () => api.getConfig(),
   hideWidget: async () => false,
   toggleModule: async (name, enabled) => {
     if (name === 'widgets' || name === 'stickers') {
@@ -88,6 +96,7 @@ function applyGlobalTheme(cfg) {
   document.body.classList.toggle('locked', locked);
   document.body.classList.toggle('editing', !locked);
   document.body.classList.toggle('peeking', Boolean(cfg.peekMode));
+  document.body.classList.toggle('media-playing', Boolean(cfg.mediaPlaying));
   if (locked && document.activeElement && document.activeElement !== document.body) {
     try { document.activeElement.blur(); } catch {}
   }
@@ -315,7 +324,7 @@ function mountClockWidget(container) {
           <span class="clock-sec" data-role="sec">00</span>
         </div>
         <div class="clock-date" data-role="date">...</div>
-        <div class="weather-box" data-role="weather">
+        <div class="weather-box" data-role="weather" data-action="toggle-forecast" title="Cliquer pour voir les prévisions 5 jours">
           <div class="weather-main">
             ${getWeatherSvg('')}
             <div>
@@ -328,6 +337,7 @@ function mountClockWidget(container) {
             <span>—</span>
           </div>
         </div>
+        <div class="forecast-strip hidden" data-role="forecast"></div>
       </section>
     </div>
   `;
@@ -337,14 +347,18 @@ function mountClockWidget(container) {
   const secEl = container.querySelector('[data-role="sec"]');
   const dateEl = container.querySelector('[data-role="date"]');
   const wxEl = container.querySelector('[data-role="weather"]');
+  const fcEl = container.querySelector('[data-role="forecast"]');
   const form = container.querySelector('[data-role="city-form"]');
   const input = form.querySelector('input');
+  let localForecastOpen = false;
 
   const applyDisplay = () => {
     const d = state.display?.clock || {};
     secEl.classList.toggle('hidden', d.showSeconds === false);
     dateEl.classList.toggle('hidden', d.showDate === false);
     wxEl.classList.toggle('hidden', d.showWeather === false);
+    const showFc = d.showWeather !== false && (Boolean(d.showForecast) || localForecastOpen);
+    fcEl.classList.toggle('hidden', !showFc);
   };
 
   const tick = () => {
@@ -378,9 +392,21 @@ function mountClockWidget(container) {
       <div class="weather-meta">
         <button class="city-pill" data-action="edit-city">${escapeHtml(wx.city)}${wx.country ? `, ${escapeHtml(wx.country)}` : ''}</button>
         <span>${minMax}${wx.wind ? ` · ${wx.wind} km/h` : ''}</span>
-        ${wx.feelsLike !== undefined && wx.temp !== null ? `<span>Ressenti ${wx.feelsLike}°C</span>` : ''}
+        ${wx.feelsLike !== undefined && wx.temp !== null ? `<span>Ressenti ${wx.feelsLike}°C · 5j ▾</span>` : ''}
       </div>
     `;
+    if (Array.isArray(wx.forecast) && wx.forecast.length) {
+      fcEl.innerHTML = wx.forecast
+        .map(
+          (f) => `
+          <div class="fc-day" title="${escapeHtml(f.label)}">
+            <span class="fc-name">${escapeHtml(f.day)}</span>
+            <span class="fc-ico">${escapeHtml(f.icon)}</span>
+            <span class="fc-temps">${f.max !== null ? `${f.max}°` : '—'} <small>${f.min !== null ? `${f.min}°` : ''}</small></span>
+          </div>`
+        )
+        .join('');
+    }
   };
 
   loadWx();
@@ -391,6 +417,7 @@ function mountClockWidget(container) {
     if (!btn) return;
     const act = btn.dataset.action;
     if (act === 'edit-city') {
+      e.stopPropagation();
       form.classList.toggle('hidden');
       if (!form.classList.contains('hidden')) {
         input.value = state.city || '';
@@ -399,6 +426,9 @@ function mountClockWidget(container) {
       } else {
         api.setInputFocus(false);
       }
+    } else if (act === 'toggle-forecast') {
+      localForecastOpen = !localForecastOpen;
+      applyDisplay();
     } else if (act === 'refresh') {
       loadWx(true);
     } else if (act === 'close') {
@@ -1028,6 +1058,189 @@ function mountQuoteWidget(container) {
   });
 }
 
+/* ================= MEDIA / SPOTIFY WIDGET ================= */
+function mountMediaWidget(container) {
+  container.innerHTML = `
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="media">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Lecteur Média</div>
+          <div class="widget-actions">
+            <span class="media-badge" data-role="media-src">Spotify</span>
+            <button class="icon-btn" data-action="media-refresh" title="Actualiser">${ICONS.refresh}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <div class="media-body">
+          <div class="media-eq" data-role="media-eq">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <div class="media-info">
+            <div class="media-title" data-role="media-title">Aucune lecture</div>
+            <div class="media-artist" data-role="media-artist">Lance Spotify ou YouTube</div>
+          </div>
+        </div>
+        <div class="media-controls">
+          <button class="media-btn" data-action="media-prev" title="Précédent">⏮</button>
+          <button class="media-btn primary" data-action="media-play" data-role="media-play-btn" title="Lecture / Pause">▶</button>
+          <button class="media-btn" data-action="media-next" title="Suivant">⏭</button>
+        </div>
+      </section>
+    </div>
+  `;
+
+  bindCommonEditActions(container);
+  const titleEl = container.querySelector('[data-role="media-title"]');
+  const artistEl = container.querySelector('[data-role="media-artist"]');
+  const srcEl = container.querySelector('[data-role="media-src"]');
+  const eqEl = container.querySelector('[data-role="media-eq"]');
+  const playBtn = container.querySelector('[data-role="media-play-btn"]');
+
+  const loadMedia = async (force = false) => {
+    const info = await api.getMedia(force);
+    if (!info) return;
+    titleEl.textContent = info.title || 'Aucune lecture';
+    artistEl.textContent = info.artist || '';
+    srcEl.textContent = info.source || 'Média';
+    srcEl.classList.toggle('hidden', !info.source);
+    eqEl.classList.toggle('is-playing', Boolean(info.playing));
+    playBtn.textContent = info.playing ? '⏸' : '▶';
+  };
+
+  loadMedia(true);
+  setInterval(() => loadMedia(false), 3500);
+
+  container.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const act = btn.dataset.action;
+    if (act === 'media-play') {
+      await api.controlMedia('play-pause');
+      setTimeout(() => loadMedia(true), 450);
+    } else if (act === 'media-next') {
+      await api.controlMedia('next');
+      setTimeout(() => loadMedia(true), 550);
+    } else if (act === 'media-prev') {
+      await api.controlMedia('prev');
+      setTimeout(() => loadMedia(true), 550);
+    } else if (act === 'media-refresh') {
+      loadMedia(true);
+    } else if (act === 'close') {
+      api.hideWidget('media');
+    }
+  });
+}
+
+/* ================= COUNTDOWN / DEADLINES WIDGET ================= */
+function mountCountdownWidget(container) {
+  container.innerHTML = `
+    <div class="widget-frame">
+      <section class="widget-card" data-widget="countdown">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title"><span class="status-dot"></span>Deadlines & Compteur</div>
+          <div class="widget-actions">
+            <button class="icon-btn" data-action="toggle-add-cd" title="Ajouter une date">${ICONS.plus}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <form class="inline-form hidden" data-role="cd-form">
+          <input class="text-input" data-role="cd-label" type="text" placeholder="Ex: Soutenance EPITA" />
+          <input class="text-input" data-role="cd-date" type="date" style="max-width:128px;" />
+          <button class="pill-btn" type="submit">OK</button>
+        </form>
+        <div class="cd-list" data-role="cd-list"></div>
+      </section>
+    </div>
+  `;
+
+  bindCommonEditActions(container);
+  const listEl = container.querySelector('[data-role="cd-list"]');
+  const form = container.querySelector('[data-role="cd-form"]');
+  const labelIn = form.querySelector('[data-role="cd-label"]');
+  const dateIn = form.querySelector('[data-role="cd-date"]');
+
+  const formatDiff = (iso) => {
+    const target = new Date(`${iso}T23:59:59`);
+    if (Number.isNaN(target.getTime())) return { badge: 'Date ?', urgent: false };
+    const now = new Date();
+    const diffMs = target - now;
+    const days = Math.ceil(diffMs / 86400000);
+    if (days < 0) return { badge: `J+${Math.abs(days)}`, urgent: false, past: true };
+    if (days === 0) return { badge: "Auj. !", urgent: true };
+    if (days <= 3) return { badge: `J-${days}`, urgent: true };
+    return { badge: `J-${days}`, urgent: false };
+  };
+
+  const renderList = () => {
+    const items = state.countdowns || [];
+    if (!items.length) {
+      listEl.innerHTML = `<div class="empty-state">Clique sur + pour ajouter une deadline.</div>`;
+      return;
+    }
+    listEl.innerHTML = items
+      .map((c) => {
+        const d = formatDiff(c.date);
+        const col = c.color || '#33ccff';
+        return `
+          <div class="cd-row ${d.urgent ? 'urgent' : ''} ${d.past ? 'past' : ''}">
+            <span class="cd-dot" style="background:${escapeHtml(col)}"></span>
+            <div class="cd-meta">
+              <div class="cd-label">${escapeHtml(c.label)}</div>
+              <div class="cd-date">${escapeHtml(c.date)}</div>
+            </div>
+            <span class="cd-badge">${d.badge}</span>
+            <button class="icon-btn danger" data-del-cd="${escapeHtml(c.id)}" title="Supprimer">${ICONS.close}</button>
+          </div>`;
+      })
+      .join('');
+  };
+
+  renderList();
+  setInterval(renderList, 60 * 1000);
+  liveUpdaters.push(renderList);
+
+  container.addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-del-cd]');
+    if (del) {
+      const id = del.dataset.delCd;
+      state = await api.updateConfig({ countdowns: (state.countdowns || []).filter((x) => x.id !== id) });
+      renderList();
+      return;
+    }
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    if (btn.dataset.action === 'toggle-add-cd') {
+      form.classList.toggle('hidden');
+      if (!form.classList.contains('hidden')) {
+        api.setInputFocus(true);
+        setTimeout(() => labelIn.focus(), 20);
+      } else {
+        api.setInputFocus(false);
+      }
+    } else if (btn.dataset.action === 'close') {
+      api.hideWidget('countdown');
+    }
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const label = labelIn.value.trim();
+    const date = dateIn.value;
+    if (!label || !date) return;
+    const palette = ['#33ccff', '#cba6f7', '#00ff99', '#ff2e97', '#f9e2af'];
+    const color = palette[(state.countdowns || []).length % palette.length];
+    const next = [...(state.countdowns || []), { id: `cd-${Date.now()}`, label, date, color }];
+    labelIn.value = '';
+    dateIn.value = '';
+    form.classList.add('hidden');
+    api.setInputFocus(false);
+    state = await api.updateConfig({ countdowns: next });
+    renderList();
+  });
+}
+
 /* ================= SINGLE DECORATIVE STICKER WINDOW ================= */
 function mountSingleSticker(container, stickerId) {
   document.body.classList.add('sticker-mode');
@@ -1089,7 +1302,9 @@ async function init() {
     notes: mountNotesWidget,
     pomodoro: mountPomodoroWidget,
     launcher: mountLauncherWidget,
-    quote: mountQuoteWidget
+    quote: mountQuoteWidget,
+    media: mountMediaWidget,
+    countdown: mountCountdownWidget
   };
 
   if (singleWidget && mountMap[singleWidget]) {
@@ -1119,6 +1334,8 @@ async function init() {
       <div id="slot-pomodoro"></div>
       <div id="slot-launcher"></div>
       <div id="slot-quote"></div>
+      <div id="slot-media"></div>
+      <div id="slot-countdown"></div>
     </div>
   `;
 
@@ -1129,6 +1346,8 @@ async function init() {
   mountPomodoroWidget(document.getElementById('slot-pomodoro'));
   mountLauncherWidget(document.getElementById('slot-launcher'));
   mountQuoteWidget(document.getElementById('slot-quote'));
+  mountMediaWidget(document.getElementById('slot-media'));
+  mountCountdownWidget(document.getElementById('slot-countdown'));
 
   document.getElementById('open-studio').addEventListener('click', () => api.openStudio('style'));
   const toggleBtn = document.getElementById('theme-toggle');

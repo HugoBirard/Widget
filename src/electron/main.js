@@ -7,9 +7,11 @@ const { loadConfig, saveConfig, ensureStickersDir, STICKERS_DIR, DEFAULT_CONFIG,
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
+const { getMediaStatus, controlMedia } = require('../shared/media');
 const { WIDGET_META, createWidgetsModule } = require('../modules/widgets');
 const { createStickersModule } = require('../modules/stickers');
 const { createVisuelModule } = require('../modules/visuel');
+const { createAutoGameModeWatcher } = require('../modules/gamemode');
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -21,6 +23,8 @@ if (!config.modules) {
   config.modules = { widgets: true, stickers: true };
 }
 let peekMode = false;
+let autoDetectedGame = null;
+let mediaPlaying = false;
 let tray = null;
 let pinHelper = null;
 let pinHelperReady = false;
@@ -191,6 +195,54 @@ function createTrayIcon() {
   return img.resize({ width: 16, height: 16 });
 }
 
+function isEffectiveGameMode() {
+  return Boolean(config.gameMode || (config.autoGameMode && autoDetectedGame));
+}
+
+// Snap moved/resized bounds to an 8px grid + magnetic 10px edge alignment with sibling windows & screen margins
+function snapBounds(win, bounds, { snapSize = false } = {}) {
+  if (config.snapToGrid === false) return bounds;
+  const GRID = 8;
+  const EDGE_SNAP = 10;
+  const display = screen.getPrimaryDisplay().bounds;
+  let { x, y, width, height } = bounds;
+
+  x = Math.round(x / GRID) * GRID;
+  y = Math.round(y / GRID) * GRID;
+  if (snapSize) {
+    width = Math.round(width / GRID) * GRID;
+    height = Math.round(height / GRID) * GRID;
+  }
+
+  // Screen margin magnetic snap (16px padding)
+  const pad = 16;
+  if (Math.abs(x - (display.x + pad)) <= EDGE_SNAP) x = display.x + pad;
+  if (Math.abs(y - (display.y + pad)) <= EDGE_SNAP) y = display.y + pad;
+  if (Math.abs((x + width) - (display.x + display.width - pad)) <= EDGE_SNAP) {
+    x = display.x + display.width - pad - width;
+  }
+  if (Math.abs((y + height) - (display.y + display.height - pad)) <= EDGE_SNAP) {
+    y = display.y + display.height - pad - height;
+  }
+
+  // Sibling widget/sticker edge snap
+  const GAP = 12;
+  for (const other of getVisibleDesktopWindows()) {
+    if (!other || other === win || other.isDestroyed()) continue;
+    const ob = other.getBounds();
+    // Align left/right edges or snap with neat 12px gap
+    if (Math.abs(x - ob.x) <= EDGE_SNAP) x = ob.x;
+    else if (Math.abs(x - (ob.x + ob.width + GAP)) <= EDGE_SNAP) x = ob.x + ob.width + GAP;
+    else if (Math.abs((x + width + GAP) - ob.x) <= EDGE_SNAP) x = ob.x - width - GAP;
+    // Align top/bottom edges or snap with neat 12px gap
+    if (Math.abs(y - ob.y) <= EDGE_SNAP) y = ob.y;
+    else if (Math.abs(y - (ob.y + ob.height + GAP)) <= EDGE_SNAP) y = ob.y + ob.height + GAP;
+    else if (Math.abs((y + height + GAP) - ob.y) <= EDGE_SNAP) y = ob.y - height - GAP;
+  }
+
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+}
+
 function clampBounds(bounds, minW = 80, minH = 80) {
   const display = screen.getPrimaryDisplay().bounds;
   const width = Math.max(minW, Math.min(bounds.width || 300, display.width));
@@ -257,13 +309,13 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, clic
   win.loadFile(htmlPath, { query });
 
   win.once('ready-to-show', () => {
-    if (!config.gameMode) {
+    if (!isEffectiveGameMode()) {
       const floating = peekMode || !config.locked;
       if (process.platform === 'win32') {
         writePinCommand(floating ? 'float' : 'prep', [win]);
       }
       setTimeout(() => {
-        if (win.isDestroyed() || config.gameMode) return;
+        if (win.isDestroyed() || isEffectiveGameMode()) return;
         win.showInactive();
         if (peekMode || !config.locked) {
           floatWindowsAboveApps([win]);
@@ -340,7 +392,8 @@ const widgetsModule = createWidgetsModule({
   clampBounds,
   createDesktopSurfaceWindow,
   sendWindowsToDesktopBottom,
-  isPeekMode: () => peekMode
+  isPeekMode: () => peekMode,
+  isEffectiveGameMode
 });
 
 const stickersModule = createStickersModule({
@@ -352,10 +405,47 @@ const stickersModule = createStickersModule({
   createDesktopSurfaceWindow,
   sendWindowsToDesktopBottom,
   isPeekMode: () => peekMode,
-  getStudioWindow: () => studioWin
+  getStudioWindow: () => studioWin,
+  isEffectiveGameMode
 });
 
 const visuelModule = createVisuelModule();
+
+const autoGameWatcher = createAutoGameModeWatcher({
+  getConfig: () => config,
+  onStateChange: (gameName) => {
+    autoDetectedGame = gameName;
+    if (gameName) peekMode = false;
+    syncWindows();
+  }
+});
+
+const BUILTIN_PROFILES = [
+  {
+    id: 'builtin-epita',
+    name: 'EPITA / Focus',
+    builtin: true,
+    appearance: { style: 'tokyo', shape: 'rounded', borderMode: 'thin', accent: '#7aa2f7', bgOpacity: 0.92 },
+    modules: { widgets: true, stickers: false },
+    enabledWidgets: ['clock', 'pomodoro', 'countdown', 'quote']
+  },
+  {
+    id: 'builtin-chill',
+    name: 'Chill / Musique',
+    builtin: true,
+    appearance: { style: 'arcane', shape: 'rounded', borderMode: 'glow', accent: '#ff2e97', bgOpacity: 0.88 },
+    modules: { widgets: true, stickers: true },
+    enabledWidgets: ['clock', 'media', 'quote']
+  },
+  {
+    id: 'builtin-minimal',
+    name: 'Minimaliste',
+    builtin: true,
+    appearance: { style: 'minimal', shape: 'rounded', borderMode: 'none', accent: '#33ccff', bgOpacity: 0.72 },
+    modules: { widgets: true, stickers: false },
+    enabledWidgets: ['clock']
+  }
+];
 
 function getClientState() {
   return {
@@ -364,6 +454,10 @@ function getClientState() {
       widgets: config.modules?.widgets !== false,
       stickers: config.modules?.stickers !== false
     },
+    autoDetectedGame,
+    effectiveGameMode: isEffectiveGameMode(),
+    mediaPlaying,
+    builtinProfiles: BUILTIN_PROFILES,
     visualMode: visuelModule.getMode(),
     visualAvailable: visuelModule.isAvailable(),
     stickers: stickersModule.resolveUrls(config.stickers),
@@ -611,7 +705,9 @@ function rebuildTrayMenu() {
     ...widgetItems,
     { type: 'separator' },
     {
-      label: config.gameMode ? '▶ Reprendre (Mode Jeu actif)' : '🎮 Mode Jeu (Pause / Masquer tout)',
+      label: isEffectiveGameMode()
+        ? (autoDetectedGame ? `▶ Mode Jeu Auto (${autoDetectedGame})` : '▶ Reprendre (Mode Jeu actif)')
+        : '🎮 Mode Jeu (Pause / Masquer tout)',
       type: 'checkbox',
       checked: Boolean(config.gameMode),
       click: () => {
@@ -619,6 +715,28 @@ function rebuildTrayMenu() {
         if (config.gameMode) peekMode = false;
         saveConfig(config);
         syncWindows();
+      }
+    },
+    {
+      label: '⚡ Mode Jeu automatique (Valorant / Steam)',
+      type: 'checkbox',
+      checked: config.autoGameMode !== false,
+      click: (item) => {
+        config.autoGameMode = item.checked;
+        if (!item.checked) autoDetectedGame = null;
+        saveConfig(config);
+        syncWindows();
+      }
+    },
+    {
+      label: '🧲 Grille magnétique (Snap-to-grid)',
+      type: 'checkbox',
+      checked: config.snapToGrid !== false,
+      click: (item) => {
+        config.snapToGrid = item.checked;
+        saveConfig(config);
+        broadcastConfig();
+        rebuildTrayMenu();
       }
     },
     {
@@ -660,6 +778,8 @@ ipcMain.handle('update-config', (_event, patch) => {
   if (Array.isArray(patch.notes)) config.notes = patch.notes;
   if (Array.isArray(patch.stickers)) config.stickers = patch.stickers;
   if (Array.isArray(patch.shortcuts)) config.shortcuts = patch.shortcuts;
+  if (Array.isArray(patch.countdowns)) config.countdowns = patch.countdowns;
+  if (Array.isArray(patch.profiles)) config.profiles = patch.profiles;
   // Auto-enable widgets module if user explicitly turns on any individual widget
   if (patch.widgets && Object.values(patch.widgets).some((w) => w && w.enabled === true)) {
     if (!config.modules) config.modules = { widgets: true, stickers: true };
@@ -727,11 +847,12 @@ ipcMain.handle('drag-step', (event) => {
   if (!s) return false;
   const cur = screen.getCursorScreenPoint();
   const minSize = win.getMinimumSize();
-  const next = clampBounds(
+  const rawNext = clampBounds(
     { x: s.winX + (cur.x - s.curX), y: s.winY + (cur.y - s.curY), width: s.width, height: s.height },
     minSize[0] || 70,
     minSize[1] || 70
   );
+  const next = snapBounds(win, rawNext, { snapSize: false });
   isRefreshingSurface = true;
   try {
     win.setBounds({ x: next.x, y: next.y, width: s.width, height: s.height });
@@ -787,8 +908,12 @@ ipcMain.handle('resize-step', (event) => {
   const display = screen.getPrimaryDisplay().bounds;
   const maxW = Math.max(s.minW, display.x + display.width - s.winX);
   const maxH = Math.max(s.minH, display.y + display.height - s.winY);
-  const nextW = Math.round(Math.max(s.minW, Math.min(maxW, s.startW + (cur.x - s.curX))));
-  const nextH = Math.round(Math.max(s.minH, Math.min(maxH, s.startH + (cur.y - s.curY))));
+  let nextW = Math.round(Math.max(s.minW, Math.min(maxW, s.startW + (cur.x - s.curX))));
+  let nextH = Math.round(Math.max(s.minH, Math.min(maxH, s.startH + (cur.y - s.curY))));
+  if (config.snapToGrid !== false) {
+    nextW = Math.max(s.minW, Math.round(nextW / 8) * 8);
+    nextH = Math.max(s.minH, Math.round(nextH / 8) * 8);
+  }
   isRefreshingSurface = true;
   try {
     win.setBounds({ x: s.winX, y: s.winY, width: nextW, height: nextH });
@@ -852,19 +977,108 @@ ipcMain.handle('delete-sticker', (_event, id) => {
   return getClientState();
 });
 
+ipcMain.handle('duplicate-sticker', (_event, id) => {
+  stickersModule.duplicate(id);
+  syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('reorder-sticker', (_event, { id, dir }) => {
+  stickersModule.reorder(id, dir);
+  syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('apply-sticker-pack', (_event, packId) => {
+  stickersModule.applyPack(packId);
+  syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('save-profile', (_event, name) => {
+  const cleanName = String(name || '').trim() || `Profil ${(config.profiles || []).length + 1}`;
+  const snap = {
+    id: `prof-${Date.now()}`,
+    name: cleanName,
+    appearance: structuredClone(config.appearance),
+    modules: structuredClone(config.modules || { widgets: true, stickers: true }),
+    widgets: structuredClone(config.widgets),
+    stickers: structuredClone(config.stickers || [])
+  };
+  config.profiles = [...(config.profiles || []), snap];
+  saveConfig(config);
+  broadcastConfig();
+  return getClientState();
+});
+
+ipcMain.handle('apply-profile', (_event, profileId) => {
+  const builtin = BUILTIN_PROFILES.find((p) => p.id === profileId);
+  if (builtin) {
+    config.appearance = { ...config.appearance, ...builtin.appearance };
+    config.modules = { ...builtin.modules };
+    for (const k of Object.keys(WIDGET_META)) {
+      if (config.widgets[k]) {
+        config.widgets[k].enabled = builtin.enabledWidgets.includes(k);
+      }
+    }
+    saveConfig(config);
+    syncWindows();
+    return getClientState();
+  }
+  const custom = (config.profiles || []).find((p) => p.id === profileId);
+  if (custom) {
+    if (custom.appearance) config.appearance = { ...config.appearance, ...custom.appearance };
+    if (custom.modules) config.modules = { ...custom.modules };
+    if (custom.widgets) config.widgets = deepMerge(config.widgets, custom.widgets);
+    if (Array.isArray(custom.stickers)) config.stickers = structuredClone(custom.stickers);
+    saveConfig(config);
+    syncWindows();
+  }
+  return getClientState();
+});
+
+ipcMain.handle('delete-profile', (_event, profileId) => {
+  config.profiles = (config.profiles || []).filter((p) => p.id !== profileId);
+  saveConfig(config);
+  broadcastConfig();
+  return getClientState();
+});
+
 ipcMain.handle('get-stocks', async (_event, { symbols, force } = {}) => {
-  if (config.gameMode || !widgetsModule.isModuleEnabled()) return [];
+  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return [];
   return getQuotes(symbols || config.stocks, Boolean(force));
 });
 
 ipcMain.handle('get-weather', async (_event, { city, force } = {}) => {
-  if (config.gameMode || !widgetsModule.isModuleEnabled()) return null;
+  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getWeather(city || config.city, Boolean(force));
 });
 
 ipcMain.handle('get-system', () => {
-  if (config.gameMode || !widgetsModule.isModuleEnabled()) return null;
+  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getSystemStats();
+});
+
+ipcMain.handle('get-media', async (_event, { force } = {}) => {
+  if (isEffectiveGameMode()) return null;
+  const info = await getMediaStatus(Boolean(force));
+  if (info && Boolean(info.playing) !== mediaPlaying) {
+    mediaPlaying = Boolean(info.playing);
+    broadcastConfig();
+  }
+  return info;
+});
+
+ipcMain.handle('control-media', async (_event, action) => {
+  const ok = await controlMedia(action);
+  setTimeout(async () => {
+    const info = await getMediaStatus(true);
+    if (info && Boolean(info.playing) !== mediaPlaying) {
+      mediaPlaying = Boolean(info.playing);
+      broadcastConfig();
+    }
+  }, 400);
+  return ok;
 });
 
 ipcMain.handle('hide-widget', (_event, name) => {
@@ -927,6 +1141,19 @@ app.whenReady().then(() => {
   tray.on('click', () => tray.popUpContextMenu());
 
   startExternalTriggerWatcher();
+  autoGameWatcher.start();
+
+  // Lightweight reactive-sticker media sync (only polls when a reactive sticker is visible)
+  setInterval(async () => {
+    if (isEffectiveGameMode()) return;
+    const hasReactive = stickersModule.isModuleEnabled() && (config.stickers || []).some((s) => s.enabled !== false && s.reactive);
+    if (!hasReactive) return;
+    const info = await getMediaStatus(false);
+    if (info && Boolean(info.playing) !== mediaPlaying) {
+      mediaPlaying = Boolean(info.playing);
+      broadcastConfig();
+    }
+  }, 5000);
 
   app.on('browser-window-blur', () => scheduleSurfaceRefresh());
 
@@ -937,6 +1164,7 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  autoGameWatcher.stop();
   globalShortcut.unregisterAll();
   if (pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
     try { pinHelper.stdin.write('exit\n'); } catch {}

@@ -19,7 +19,8 @@ function createStickersModule(ctx) {
     createDesktopSurfaceWindow,
     sendWindowsToDesktopBottom,
     isPeekMode,
-    getStudioWindow
+    getStudioWindow,
+    isEffectiveGameMode = () => Boolean(getConfig().gameMode)
   } = ctx;
 
   const windows = new Map(); // stickerId -> BrowserWindow
@@ -81,7 +82,8 @@ function createStickersModule(ctx) {
 
   function sync() {
     const cfg = getConfig();
-    const masterOn = !cfg.gameMode && isModuleEnabled();
+    const paused = isEffectiveGameMode();
+    const masterOn = !paused && isModuleEnabled();
     const activeIds = new Set();
 
     for (const stk of cfg.stickers || []) {
@@ -95,7 +97,7 @@ function createStickersModule(ctx) {
           existing.showInactive();
         }
       } else if (existing && !existing.isDestroyed()) {
-        if (cfg.gameMode || !isModuleEnabled()) existing.hide();
+        if (paused || !isModuleEnabled()) existing.hide();
         else existing.close();
       }
     }
@@ -159,6 +161,8 @@ function createStickersModule(ctx) {
       glow: Number(sticker.glow ?? 30),
       speed: Number(sticker.speed ?? 1),
       flipX: Boolean(sticker.flipX),
+      cropShape: sticker.cropShape || 'free',
+      reactive: Boolean(sticker.reactive),
       enabled: true,
       x: Math.round(display.x + display.width - size - 48 - (count % 4) * 32),
       y: Math.round(display.y + 64 + (count % 4) * 36),
@@ -196,6 +200,77 @@ function createStickersModule(ctx) {
   function remove(id) {
     const cfg = getConfig();
     cfg.stickers = (cfg.stickers || []).filter((s) => s.id !== id);
+    saveConfig(cfg);
+  }
+
+  function duplicate(id) {
+    const cfg = getConfig();
+    const src = (cfg.stickers || []).find((s) => s.id === id);
+    if (!src) return null;
+    const copy = {
+      ...src,
+      id: `stk-${Date.now()}`,
+      name: `${src.name || 'Sticker'} (copie)`,
+      x: (src.x || 1000) + 28,
+      y: (src.y || 120) + 28,
+      enabled: true
+    };
+    cfg.stickers = [...(cfg.stickers || []), copy];
+    if (!cfg.modules) cfg.modules = { widgets: true, stickers: true };
+    cfg.modules.stickers = true;
+    saveConfig(cfg);
+    return copy;
+  }
+
+  function reorder(id, dir) {
+    const cfg = getConfig();
+    const arr = [...(cfg.stickers || [])];
+    const idx = arr.findIndex((s) => s.id === id);
+    if (idx === -1) return;
+    const target = dir === 'up' ? idx - 1 : idx + 1;
+    if (target < 0 || target >= arr.length) return;
+    [arr[idx], arr[target]] = [arr[target], arr[idx]];
+    cfg.stickers = arr;
+    saveConfig(cfg);
+  }
+
+  function applyPack(packId) {
+    const cfg = getConfig();
+    const display = screen.getPrimaryDisplay().workArea;
+    const rx = display.x + display.width;
+    const packs = {
+      arcane: [
+        { name: 'Nuage Jinx', kind: 'builtin', value: 'jinx-cloud', anim: 'bob', finish: 'vinyl-white', color: '#ff2e97', color2: '#33ccff', glow: 35, size: 152, x: rx - 210, y: 76 },
+        { name: 'Onde Audio', kind: 'builtin', value: 'wave', anim: 'pulse', finish: 'clean', color: '#ff2e97', color2: '#33ccff', glow: 40, size: 220, reactive: true, x: rx - 490, y: 170 },
+        { name: 'Éclair Néon', kind: 'builtin', value: 'bolt', anim: 'flicker', finish: 'vinyl-white', color: '#33ccff', color2: '#ff2e97', glow: 35, size: 132, x: rx - 220, y: 360 }
+      ],
+      tokyo: [
+        { name: 'Porte Torii', kind: 'builtin', value: 'torii', anim: 'tilt', finish: 'vinyl-white', color: '#7aa2f7', color2: '#bb9af7', glow: 30, size: 152, x: rx - 220, y: 360 },
+        { name: 'Lune Croissant', kind: 'builtin', value: 'moon', anim: 'float', finish: 'clean', color: '#bb9af7', color2: '#7dcfff', glow: 35, size: 136, x: rx - 200, y: 80 },
+        { name: 'Sakura', kind: 'builtin', value: 'sakura', anim: 'breathe', finish: 'vinyl-white', color: '#f7768e', color2: '#bb9af7', glow: 25, size: 128, x: rx - 410, y: 140 }
+      ],
+      minimal: [
+        { name: 'Anneaux Orbitaux', kind: 'builtin', value: 'orbit', anim: 'spin', finish: 'clean', color: '#33ccff', color2: '#cba6f7', glow: 20, size: 136, x: rx - 190, y: 80 }
+      ]
+    };
+    const items = packs[packId];
+    if (!items) return;
+    const now = Date.now();
+    cfg.stickers = items.map((it, i) => ({
+      id: `stk-${now}-${i}`,
+      opacity: 0.94,
+      rotation: 0,
+      speed: 1,
+      flipX: false,
+      cropShape: 'free',
+      reactive: Boolean(it.reactive),
+      enabled: true,
+      width: it.size,
+      height: it.size,
+      ...it
+    }));
+    if (!cfg.modules) cfg.modules = { widgets: true, stickers: true };
+    cfg.modules.stickers = true;
     saveConfig(cfg);
   }
 
@@ -239,6 +314,9 @@ function createStickersModule(ctx) {
     add,
     update,
     remove,
+    duplicate,
+    reorder,
+    applyPack,
     getStoredSize,
     persistBounds,
     getWindows
