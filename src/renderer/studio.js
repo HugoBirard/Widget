@@ -24,12 +24,25 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   let catQuery = { q: '', style: 'all', license: 'all', animOnly: false, page: 1 };
   let catData = null;
   let catLoading = false;
+  let catReqSeq = 0;
   let catSearchTimer = null;
+
+  const fmtCompact = (n) => {
+    const num = Number(n || 0);
+    if (num >= 1000000) return `${(Math.floor(num / 100000) / 10).toFixed(1).replace('.', ',')}M+`;
+    return num.toLocaleString('fr-FR');
+  };
 
   async function refreshCatalog(keepScroll = false) {
     if (typeof api.queryStickerCatalog !== 'function') return;
+    const seq = ++catReqSeq;
     catLoading = true;
+    const statusEl = document.getElementById('cat-status-line');
+    if (statusEl) {
+      statusEl.innerHTML = `<span class="cat-loading-dot"></span> Recherche en cours dans la base 1,7M+…`;
+    }
     const res = await api.queryStickerCatalog({ ...catQuery, pageSize: 48 });
+    if (seq !== catReqSeq) return;
     catLoading = false;
     catData = res;
     if (activeTab === 'stickers' && stickerView === 'create' && creatorMode === 'catalog') {
@@ -858,37 +871,66 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
   function renderCatalogResultsHtml() {
     if (catLoading && !catData) {
-      return `<div class="empty-state">Chargement du catalogue…</div>`;
+      return `<div class="empty-state">Chargement du catalogue 1,7M+…</div>`;
     }
-    const d = catData || { total: 0, grandTotal: state.stickerCatalogMeta?.total || 0, page: 1, totalPages: 1, styles: state.stickerCatalogMeta?.styles || [], licenses: [], items: [] };
+    const meta = state.stickerCatalogMeta || {};
+    const d = catData || {
+      source: 'local',
+      offline: false,
+      total: 0,
+      grandTotal: meta.combinedTotal || meta.total || 0,
+      localTotal: meta.total || 0,
+      liveTotal: meta.liveTotal || 0,
+      page: 1,
+      totalPages: 1,
+      styles: meta.styles || [],
+      licenses: [],
+      items: []
+    };
     const fmtNum = (n) => Number(n || 0).toLocaleString('fr-FR');
+    const isLiveStyle = catQuery.style === 'live';
+    const activeLic = catQuery.license === 'all' && isLiveStyle && !catQuery.q ? 'Tendances' : catQuery.license;
+
     return `
       <div class="cat-filter-row">
-        <button class="cat-pill ${catQuery.style === 'all' ? 'active' : ''}" data-cat-style="all">Tous (${fmtNum(d.grandTotal)})</button>
+        <button class="cat-pill ${catQuery.style === 'all' ? 'active' : ''}" data-cat-style="all">Tous (${fmtCompact(d.grandTotal)})</button>
         ${(d.styles || []).map(
-          (st) => `<button class="cat-pill ${catQuery.style === st.id ? 'active' : ''}" data-cat-style="${esc(st.id)}">${esc(st.label)} (${fmtNum(st.count)})</button>`
+          (st) => `<button class="cat-pill ${st.id === 'live' ? 'is-live-pill' : ''} ${catQuery.style === st.id ? 'active' : ''}" data-cat-style="${esc(st.id)}">${esc(st.label)} (${fmtCompact(st.count)})</button>`
         ).join('')}
-        <button class="cat-pill ${catQuery.animOnly ? 'active' : ''}" data-act="cat-toggle-anim" title="Afficher uniquement les stickers animés GIF">⚡ Animés</button>
+        <button class="cat-pill ${catQuery.animOnly ? 'active' : ''}" data-act="cat-toggle-anim" title="Afficher uniquement les stickers animés">⚡ Animés</button>
       </div>
       ${(d.licenses || []).length > 1 ? `
         <div class="cat-lic-row">
-          <button class="mini-chip ${catQuery.license === 'all' ? 'selected' : ''}" data-cat-lic="all">Toutes licences</button>
+          ${!isLiveStyle ? `<button class="mini-chip ${catQuery.license === 'all' ? 'selected' : ''}" data-cat-lic="all">Toutes licences</button>` : ''}
           ${d.licenses.map(
-            (lic) => `<button class="mini-chip ${catQuery.license === lic.name ? 'selected' : ''}" data-cat-lic="${esc(lic.name)}">${esc(lic.name)} (${lic.count})</button>`
+            (lic) => `<button class="mini-chip ${activeLic === lic.name ? 'selected' : ''}" data-cat-lic="${esc(lic.name)}">${esc(lic.name)}${lic.count != null ? ` (${lic.count})` : ''}</button>`
           ).join('')}
+          ${catQuery.style === 'all' ? `<button class="mini-chip is-live-jump" data-cat-style="live">🌐 +20 licences (Dragon Ball, Chainsaw Man, Zelda, Frieren…)</button>` : ''}
         </div>` : ''}
-      <div class="lib-hint" style="margin-bottom:9px;">
-        <strong>${fmtNum(d.total)}</strong> sticker${d.total > 1 ? 's' : ''} trouvé${d.total > 1 ? 's' : ''} — clique sur un sticker pour le télécharger localement et le poser sur ton bureau.
+      <div class="lib-hint" id="cat-status-line" style="margin-bottom:9px;">
+        ${
+          d.offline
+            ? `Mode hors-ligne : la recherche en direct est indisponible. Tes <strong>${fmtNum(d.localTotal)}</strong> stickers locaux restent 100 % accessibles.`
+            : `<strong>${fmtNum(d.total)}</strong> sticker${d.total > 1 ? 's' : ''} trouvé${d.total > 1 ? 's' : ''}${
+                d.source === 'hybrid'
+                  ? ' <span class="cat-source-tag">🌐 Multi-Licences en direct inclus</span>'
+                  : isLiveStyle
+                  ? ' <span class="cat-source-tag">🌐 Base 1,7M+ en direct · téléchargé localement au clic</span>'
+                  : (catQuery.style === 'all' && !catQuery.q && catQuery.license === 'all'
+                      ? ' en index local (+ 1,76M en direct via <strong>Multi-Licences Live</strong> ou la recherche).'
+                      : ' — clique pour télécharger localement et poser sur ton bureau.')
+              }`
+        }
       </div>
       <div class="lib-sticker-grid">
         ${
           !(d.items || []).length
-            ? `<div class="empty-state" style="grid-column:1/-1;">Aucun sticker trouvé pour cette recherche. Essaie « Luffy », « Gojo », « Jett », « Wingman », « Pikachu » ou « Chat ».</div>`
+            ? `<div class="empty-state" style="grid-column:1/-1;">Aucun sticker trouvé pour cette recherche. Essaie « Luffy », « Goku », « Pochita », « Frieren », « Gojo », « Jett », « Zelda » ou « Pikachu ».</div>`
             : d.items
                 .map(
                   (it) => `
                   <button class="lib-sticker-tile" data-add-cat-stk="${esc(it.id)}" title="${esc(it.n)} (${esc(it.l)})">
-                    ${it.a ? '<span class="cat-gif-badge">GIF</span>' : ''}
+                    ${it.a ? '<span class="cat-gif-badge">ANIM</span>' : ''}
                     <div class="lib-sticker-img"><img src="${esc(it.th || it.u)}" alt="" loading="lazy" class="${it.px ? 'is-pixelated' : ''}" /></div>
                     <span class="lib-sticker-name">${esc(it.n)}</span>
                     <span class="lib-add-badge">+ Ajouter</span>
@@ -900,7 +942,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       ${d.totalPages > 1 ? `
         <div class="cat-pager">
           <button class="seg-btn" data-cat-page="${Math.max(1, d.page - 1)}" ${d.page <= 1 ? 'disabled' : ''}>← Précédent</button>
-          <span class="cat-page-info">Page ${d.page} / ${d.totalPages}</span>
+          <span class="cat-page-info">Page ${d.page} / ${fmtNum(d.totalPages)}</span>
           <button class="seg-btn" data-cat-page="${Math.min(d.totalPages, d.page + 1)}" ${d.page >= d.totalPages ? 'disabled' : ''}>Suivant →</button>
         </div>` : ''}
     `;
@@ -919,7 +961,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const rot = normalizeDeg(draft.rotation || 0);
     const glow = Math.round(draft.glow || 0);
     const isAnimated = draft.anim && draft.anim !== 'none';
-    const catTotal = state.stickerCatalogMeta?.total || 0;
+    const catTotal = state.stickerCatalogMeta?.combinedTotal || state.stickerCatalogMeta?.total || 0;
     if (creatorMode === 'catalog' && !catData && !catLoading) {
       setTimeout(() => refreshCatalog(true), 0);
     }
@@ -928,7 +970,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       <div class="stk-detail-head">
         <div class="stk-detail-title">Nouveau sticker</div>
         <div class="seg-group">
-          ${catTotal > 0 ? `<button class="seg-chip ${creatorMode === 'catalog' ? 'active' : ''}" data-cmode="catalog">Catalogue (${catTotal.toLocaleString('fr-FR')})</button>` : ''}
+          ${catTotal > 0 ? `<button class="seg-chip ${creatorMode === 'catalog' ? 'active' : ''}" data-cmode="catalog">Catalogue (${fmtCompact(catTotal)})</button>` : ''}
           <button class="seg-chip ${creatorMode === 'library' ? 'active' : ''}" data-cmode="library">Dossier (${(state.stickerLibrary || []).length})</button>
           <button class="seg-chip ${creatorMode === 'builtin' ? 'active' : ''}" data-cmode="builtin">Vectoriels</button>
           <button class="seg-chip ${creatorMode === 'image' ? 'active' : ''}" data-cmode="image">Image / GIF</button>
@@ -942,7 +984,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           <div class="stk-controls-scroll">
             <div class="studio-card" style="margin-bottom:0;">
               <div class="lib-toolbar">
-                <input class="text-input lib-search-input" id="cat-search" type="search" value="${esc(catQuery.q)}" placeholder="🔍 Chercher parmi ${catTotal.toLocaleString('fr-FR')} stickers (Luffy, Gojo, Jett, Wingman, Pikachu, Chat…)" />
+                <input class="text-input lib-search-input" id="cat-search" type="search" value="${esc(catQuery.q)}" placeholder="🔍 Chercher parmi ${fmtCompact(catTotal)} stickers (Luffy, Goku, Pochita, Frieren, Gojo, Jett, Zelda, Pikachu…)" />
               </div>
               <div id="cat-results-box">
                 ${renderCatalogResultsHtml()}
@@ -1613,6 +1655,11 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     if (catLicBtn) {
       catQuery.license = catLicBtn.dataset.catLic;
       catQuery.page = 1;
+      if (catQuery.style === 'live') {
+        catQuery.q = '';
+        const inp = document.getElementById('cat-search');
+        if (inp) inp.value = '';
+      }
       refreshCatalog(false);
       return;
     }

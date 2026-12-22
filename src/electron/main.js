@@ -947,7 +947,7 @@ ipcMain.handle('add-library-sticker', (_event, fileName) => {
   return getClientState();
 });
 
-ipcMain.handle('query-sticker-catalog', (_event, params) => stickersModule.queryCatalog(params || {}));
+ipcMain.handle('query-sticker-catalog', async (_event, params) => stickersModule.queryCatalog(params || {}));
 
 ipcMain.handle('add-catalog-sticker', async (_event, itemId) => {
   await stickersModule.importFromCatalog(itemId);

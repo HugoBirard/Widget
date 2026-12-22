@@ -1338,6 +1338,46 @@ body.studio-mode ::-webkit-scrollbar-thumb:hover { background: rgba(51, 204, 255
   border-top: 1px solid rgba(255, 255, 255, 0.075);
 }
 .cat-page-info { font-size: 11.5px; color: #94a3b8; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cat-pill.is-live-pill {
+  border-color: rgba(51, 204, 255, 0.35);
+  background: rgba(51, 204, 255, 0.08);
+  color: #7dd3fc;
+}
+.cat-pill.is-live-pill.active {
+  background: linear-gradient(135deg, rgba(51, 204, 255, 0.25), rgba(203, 166, 247, 0.25));
+  border-color: #33ccff;
+  color: #ffffff;
+}
+.mini-chip.is-live-jump {
+  border-color: rgba(51, 204, 255, 0.35);
+  color: #7dd3fc;
+  background: rgba(51, 204, 255, 0.08);
+}
+.mini-chip.is-live-jump:hover {
+  background: rgba(51, 204, 255, 0.2);
+  color: #ffffff;
+}
+.cat-source-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(51, 204, 255, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(51, 204, 255, 0.32);
+}
+.cat-loading-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #33ccff;
+  margin-right: 5px;
+  vertical-align: middle;
+  animation: pulse 0.9s infinite ease-in-out;
+}
 
 .pro-preset-grid {
   display: grid;

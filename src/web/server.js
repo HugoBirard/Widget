@@ -9,7 +9,7 @@ const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
 const { getMediaStatus, controlMedia } = require('../shared/media');
-const { getCatalogMeta, getCatalogItem, queryCatalog } = require('../shared/sticker-catalog');
+const { getCatalogMeta, resolveCatalogItemAsync, queryCatalogAsync } = require('../shared/sticker-catalog');
 
 const PORT = Number(process.env.PORT || 4173);
 const RENDERER_DIR = path.resolve(__dirname, '..', 'renderer');
@@ -162,7 +162,7 @@ function createWebServer() {
       }
 
       if (url.pathname === '/api/stickers/catalog' && req.method === 'GET') {
-        const resCat = queryCatalog({
+        const resCat = await queryCatalogAsync({
           q: url.searchParams.get('q') || '',
           style: url.searchParams.get('style') || 'all',
           license: url.searchParams.get('license') || 'all',
@@ -175,7 +175,7 @@ function createWebServer() {
 
       if (url.pathname === '/api/stickers/catalog' && req.method === 'POST') {
         const { itemId } = await readBody(req);
-        const item = getCatalogItem(itemId);
+        const item = await resolveCatalogItemAsync(itemId);
         if (item) {
           config.stickers = [
             ...(config.stickers || []),

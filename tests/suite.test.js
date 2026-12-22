@@ -15,7 +15,7 @@ const { getWeather } = require('../src/shared/weather');
 const { getQuotes } = require('../src/shared/finance');
 const { getMediaStatus } = require('../src/shared/media');
 const { createAutoGameModeWatcher } = require('../src/modules/gamemode');
-const { getCatalogMeta, queryCatalog } = require('../src/shared/sticker-catalog');
+const { getCatalogMeta, queryCatalog, queryCatalogAsync } = require('../src/shared/sticker-catalog');
 const { createWebServer } = require('../src/web/server');
 
 test.after(() => {
@@ -185,17 +185,23 @@ test('Web Server: full HTTP API parity & path-traversal protection', async () =>
     const medRes = await fetch(`${baseUrl}/api/media`);
     assert.equal(medRes.status, 200);
 
-    // Massive 5,000+ Sticker Catalog search & Web API parity
+    // Massive 1.77M+ Hybrid Sticker Catalog (9,002 local French + 1,766,240+ live 7TV multi-license)
     const meta = getCatalogMeta();
-    assert.ok(meta.total >= 4000, `Expected >= 4000 stickers in catalog, got ${meta.total}`);
+    assert.ok(meta.total >= 9000, `Expected >= 9000 local stickers in catalog, got ${meta.total}`);
+    assert.ok(meta.combinedTotal >= 1000000, `Expected >= 1,000,000 combined stickers, got ${meta.combinedTotal}`);
     const luffyRes = queryCatalog({ q: 'luffy', style: 'bside' });
     assert.ok(luffyRes.total >= 5, `Expected multiple Luffy stickers, got ${luffyRes.total}`);
     const valoAnim = queryCatalog({ style: 'valorant', animOnly: true });
     assert.ok(valoAnim.total >= 50, `Expected >= 50 animated Valorant sprays, got ${valoAnim.total}`);
-    const catHttp = await fetch(`${baseUrl}/api/stickers/catalog?style=pixel&q=pikachu`);
+    const liveAll = await queryCatalogAsync({ style: 'live', q: '', page: 1, pageSize: 12 });
+    assert.ok(liveAll.total >= 1000000, `Expected >= 1,000,000 live stickers, got ${liveAll.total}`);
+    assert.ok(liveAll.items.length >= 10, `Expected live items returned, got ${liveAll.items.length}`);
+    const liveMulti = await queryCatalogAsync({ style: 'all', q: 'frieren', page: 1, pageSize: 12 });
+    assert.ok(liveMulti.total >= 100, `Expected auto-hybrid live fallback for Frieren, got ${liveMulti.total}`);
+    const catHttp = await fetch(`${baseUrl}/api/stickers/catalog?style=live&license=Dragon%20Ball&pageSize=12`);
     assert.equal(catHttp.status, 200);
     const catJson = await catHttp.json();
-    assert.ok(catJson.total >= 1);
+    assert.ok(catJson.total >= 100 && catJson.items.length >= 10);
   } finally {
     server.close();
   }

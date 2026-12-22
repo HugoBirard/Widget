@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { dialog, screen, shell } = require('electron');
-const { getCatalogItem, queryCatalog, getCatalogMeta } = require('../../shared/sticker-catalog');
+const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta } = require('../../shared/sticker-catalog');
 
 const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
 const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
@@ -184,7 +184,7 @@ function createStickersModule(ctx) {
   }
 
   async function importFromCatalog(itemId) {
-    const item = getCatalogItem(itemId);
+    const item = await resolveCatalogItemAsync(itemId);
     if (!item || !item.u) return null;
 
     const extMatch = String(item.u).match(/\.(gif|webp|png|jpg|jpeg)(?:\?|$)/i);
@@ -216,7 +216,7 @@ function createStickersModule(ctx) {
     fs.copyFileSync(libDest, dest);
 
     const defaultFinish = item.s === 'valorant' ? 'white-outline' : 'clean';
-    const defaultSize = item.s === 'pixel' ? 136 : 165;
+    const defaultSize = item.s === 'pixel' ? 136 : (item.s === 'live' ? 152 : 165);
     return add({
       name: item.n || 'Sticker',
       kind: 'image',
@@ -454,7 +454,7 @@ function createStickersModule(ctx) {
     listLibrary,
     importFromLibrary,
     importFromCatalog,
-    queryCatalog,
+    queryCatalog: queryCatalogAsync,
     getCatalogMeta,
     openLibraryFolder,
     libraryDir: STICKER_LIBRARY_DIR,
