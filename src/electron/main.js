@@ -17,6 +17,16 @@ const { createAutoGameModeWatcher } = require('../modules/gamemode');
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const flag = (argv || []).find((a) => String(a).startsWith('--open-studio'));
+    if (flag) {
+      const tab = flag.includes('=') ? flag.split('=')[1] : 'stickers';
+      openStudioWindow(tab || 'stickers');
+    } else if (studioWin && !studioWin.isDestroyed()) {
+      bringStudioToFront();
+    }
+  });
 }
 
 let config = loadConfig();
@@ -1166,7 +1176,14 @@ app.whenReady().then(() => {
 
   const startDelay = process.platform === 'linux' ? 300 : 0;
   waitForPinHelper().then(() => {
-    setTimeout(() => syncWindows(), startDelay);
+    setTimeout(() => {
+      syncWindows();
+      const openFlag = process.argv.find((a) => String(a).startsWith('--open-studio'));
+      if (openFlag) {
+        const tab = openFlag.includes('=') ? openFlag.split('=')[1] : 'stickers';
+        openStudioWindow(tab || 'stickers');
+      }
+    }, startDelay);
   });
 });
 
