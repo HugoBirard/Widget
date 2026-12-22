@@ -1557,16 +1557,41 @@ function mountCountdownWidget(container) {
 /* ================= SINGLE DECORATIVE STICKER WINDOW ================= */
 function mountSingleSticker(container, stickerId) {
   document.body.classList.add('sticker-mode');
+  let lastVisualSig = '';
+  let wheelTimer = null;
+  let hudTimer = null;
+
+  const normalizeAngle = (deg) => {
+    let n = Math.round(Number(deg) || 0) % 360;
+    if (n > 180) n -= 360;
+    if (n < -180) n += 360;
+    return Object.is(n, -0) ? 0 : n;
+  };
 
   const renderSticker = () => {
     const stk = (state.stickers || []).find((s) => s.id === stickerId);
     if (!stk) {
       container.innerHTML = '';
+      lastVisualSig = '';
       return;
     }
+    const rot = normalizeAngle(stk.rotation || 0);
+    const sig = JSON.stringify([stk.kind, stk.value, stk.srcUrl, stk.anim, stk.finish, stk.color, stk.color2, stk.glow, stk.speed, stk.cropShape, stk.reactive]);
+    const existingStage = container.querySelector('.sticker-stage');
+
+    if (existingStage && sig === lastVisualSig) {
+      existingStage.style.opacity = String(stk.opacity ?? 0.96);
+      existingStage.style.transform = `rotate(${rot}deg)${stk.flipX ? ' scaleX(-1)' : ''}${stk.flipY ? ' scaleY(-1)' : ''}`;
+      const badge = container.querySelector('[data-role="stk-rot-hud"]');
+      if (badge) badge.textContent = `${rot > 0 ? '+' : ''}${rot}°`;
+      return;
+    }
+
+    lastVisualSig = sig;
     container.innerHTML = `
       <div class="sticker-wrapper">
         <div class="sticker-edit-chip">
+          <button class="stk-rot-hud" data-role="stk-rot-hud" data-action="reset-stk-rot" title="Molette = pivoter (Shift = ±15°) · Clic = 0°">${rot > 0 ? '+' : ''}${rot}°</button>
           <button class="edit-done-btn" data-action="finish-edit" title="Verrouiller">✓</button>
           <button class="peek-close-btn" data-action="del-sticker" title="Supprimer">×</button>
         </div>
@@ -1583,8 +1608,43 @@ function mountSingleSticker(container, stickerId) {
   container.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="del-sticker"]')) {
       api.deleteSticker(stickerId);
+    } else if (e.target.closest('[data-action="reset-stk-rot"]')) {
+      const stk = (state.stickers || []).find((s) => s.id === stickerId);
+      if (stk) {
+        stk.rotation = 0;
+        renderSticker();
+        api.updateSticker(stickerId, { rotation: 0 });
+      }
     }
   });
+
+  // Direct desktop mouse-wheel rotation while in Edit Mode (!state.locked)
+  container.addEventListener(
+    'wheel',
+    (e) => {
+      if (state.locked) return;
+      e.preventDefault();
+      const stk = (state.stickers || []).find((s) => s.id === stickerId);
+      if (!stk) return;
+      const step = e.shiftKey ? 15 : 5;
+      const dir = e.deltaY > 0 ? 1 : -1;
+      const nextRot = normalizeAngle((stk.rotation || 0) + dir * step);
+      stk.rotation = nextRot;
+      renderSticker();
+      const badge = container.querySelector('[data-role="stk-rot-hud"]');
+      if (badge) {
+        badge.classList.add('is-active');
+        clearTimeout(hudTimer);
+        hudTimer = setTimeout(() => badge.classList.remove('is-active'), 650);
+      }
+      api.updateSticker(stickerId, { rotation: nextRot, _live: true });
+      clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(() => {
+        api.updateSticker(stickerId, { rotation: stk.rotation });
+      }, 220);
+    },
+    { passive: false }
+  );
 }
 
 /* ================= BOOTSTRAP ================= */

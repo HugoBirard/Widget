@@ -1,8 +1,15 @@
-// Pro Master-Detail Studio Customizer (Styles, Widgets, & Interactive 360° Sticker Studio)
+// Pro Master-Detail Studio Customizer (Styles, Master-Detail Widgets, 360° Sticker Studio & Settings)
 window.mountStudioApp = function (root, api, initialState, initialTab = 'style') {
   document.title = 'Hypr Studio — Visuel · Widgets · Stickers';
   let state = initialState;
   let activeTab = initialTab || 'style';
+
+  // Widgets tab Master-Detail state (prefer first enabled widget)
+  const firstEnabledWidget = () =>
+    (window.WIDGET_REGISTRY || []).find((w) => state.widgets?.[w.id]?.enabled)?.id ||
+    window.WIDGET_REGISTRY?.[0]?.id ||
+    'clock';
+  let selectedWidgetId = firstEnabledWidget();
 
   // Stickers tab Master-Detail state (prefer first enabled sticker on open)
   let stickerView = (state.stickers && state.stickers.length) ? 'inspect' : 'create'; // 'inspect' | 'create'
@@ -166,8 +173,6 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       }
     }
 
-    const mods = state.modules || { widgets: true, stickers: true };
-    const visOn = state.visualMode !== 'windows';
     const enabledWidgetCount = Object.values(state.widgets || {}).filter((w) => w && w.enabled).length;
 
     root.innerHTML = `
@@ -193,35 +198,19 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
               <span class="tab-left"><span class="tab-ico">✦</span><span>Stickers</span></span>
               <span class="tab-count">${(state.stickers || []).length}</span>
             </button>
+            <button class="studio-tab ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">
+              <span class="tab-left"><span class="tab-ico">⚙</span><span>Paramètres</span></span>
+            </button>
           </nav>
-
-          <div class="studio-modules-box">
-            <div class="studio-modules-title">Modules actifs</div>
-            ${state.visualAvailable ? `
-              <label class="mod-row">
-                <span class="mod-name"><span class="mod-dot ${visOn ? 'on' : ''}"></span>Visuel Fedora</span>
-                <input type="checkbox" class="pro-switch" ${visOn ? 'checked' : ''} data-module-toggle="visuel" />
-              </label>
-            ` : ''}
-            <label class="mod-row">
-              <span class="mod-name"><span class="mod-dot ${mods.widgets !== false ? 'on' : ''}"></span>Widgets</span>
-              <input type="checkbox" class="pro-switch" ${mods.widgets !== false ? 'checked' : ''} data-module-toggle="widgets" />
-            </label>
-            <label class="mod-row">
-              <span class="mod-name"><span class="mod-dot ${mods.stickers !== false ? 'on' : ''}"></span>Stickers</span>
-              <input type="checkbox" class="pro-switch" ${mods.stickers !== false ? 'checked' : ''} data-module-toggle="stickers" />
-            </label>
-          </div>
 
           <div class="studio-side-footer">
             <div class="edit-status-box ${isEditing ? 'is-on' : ''}">
               <div class="edit-status-title">${isEditing ? '✎ Bureau déverrouillé' : '🔒 Bureau verrouillé'}</div>
-              <div class="edit-status-sub">${isEditing ? 'Déplace & redimensionne librement.' : 'Clics ignorés sur les stickers.'}</div>
+              <div class="edit-status-sub">${isEditing ? 'Glisse widgets & stickers · Molette = pivoter.' : 'Clics ignorés sur les stickers.'}</div>
               <button class="studio-action-btn ${isEditing ? 'editing-on' : ''}" data-act="toggle-edit">
                 ${isEditing ? '✓ Verrouiller le bureau' : '✎ Mode personnalisation'}
               </button>
             </div>
-            <button class="studio-action-btn subtle" data-act="reset-pos">↺ Réinitialiser positions</button>
           </div>
         </aside>
 
@@ -229,6 +218,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           ${activeTab === 'style' ? renderStyleTab(app) : ''}
           ${activeTab === 'display' ? renderDisplayTab(disp) : ''}
           ${activeTab === 'stickers' ? renderStickersProTab() : ''}
+          ${activeTab === 'settings' ? renderSettingsTab() : ''}
         </section>
       </div>
     `;
@@ -397,17 +387,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   }
 
   /* =========================================================================
-   * TAB 2 — WIDGETS & AFFICHAGE
+   * TAB 2 — WIDGETS (Clean Master-Detail: Grid on top -> Selected Widget Settings below)
    * ========================================================================= */
-  function renderDisplayTab(disp) {
-    const clk = disp.clock || {};
-    const stk = disp.stocks || {};
-    const sys = disp.system || {};
-    const lch = disp.launcher || {};
-    const quo = disp.quote || {};
-    const med = disp.media || {};
-    const vin = disp.vinyl || {};
-    const chk = (key, label, checked, sub = '') => `
+  function chkRow(key, label, checked, sub = '') {
+    return `
       <label class="toggle-row">
         <div class="toggle-copy">
           <span class="toggle-title">${label}</span>
@@ -415,39 +398,246 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         </div>
         <input type="checkbox" class="pro-switch" ${checked ? 'checked' : ''} data-toggle-key="${key}" />
       </label>`;
+  }
+
+  function renderSelectedWidgetInspector(widgetId, disp) {
+    const reg = (window.WIDGET_REGISTRY || []).find((w) => w.id === widgetId) || window.WIDGET_REGISTRY?.[0];
+    if (!reg) return '';
+    const id = reg.id;
+    const info = WIDGET_INFO[id] || { icon: '◈', desc: '' };
+    const isEnabled = Boolean(state.widgets?.[id]?.enabled);
+
+    let bodyHtml = '';
+
+    if (id === 'vinyl') {
+      const vin = disp.vinyl || {};
+      const spinOn = vin.spin !== false;
+      bodyHtml = `
+        <div class="toggle-grid">
+          ${chkRow('display.vinyl.spin',             'Faire tourner la pochette', spinOn)}
+          ${chkRow('display.vinyl.showTonearm',      'Bras de platine animé', vin.showTonearm !== false)}
+          ${chkRow('display.vinyl.showProgressRing', 'Anneau de progression circulaire', vin.showProgressRing !== false)}
+          ${chkRow('display.vinyl.showTitle',        'Nom de la musique', vin.showTitle !== false)}
+          ${chkRow('display.vinyl.showArtist',       'Nom de l\'artiste', vin.showArtist !== false)}
+          ${chkRow('display.vinyl.showAlbum',        'Nom de l\'album', Boolean(vin.showAlbum))}
+          ${chkRow('display.vinyl.showControls',     'Contrôles rapides (⏮ ▶ ⏭)', vin.showControls !== false)}
+          ${chkRow('display.vinyl.frameless',        'Mode flottant sans cadre', Boolean(vin.frameless), 'Pose le disque directement sur ton fond d\'écran')}
+        </div>
+        ${spinOn ? `
+          <div class="sub-option-block">
+            <div class="studio-label">Vitesse de rotation</div>
+            <div class="pill-row">
+              ${[
+                { id: 'slow',   label: 'Lent (33 tours)' },
+                { id: 'normal', label: 'Normal' },
+                { id: 'fast',   label: 'Rapide (45 tours)' }
+              ].map(
+                (sp) => `<button class="seg-btn ${(vin.spinSpeed || 'normal') === sp.id ? 'selected' : ''}" data-vinyl-speed="${sp.id}">${sp.label}</button>`
+              ).join('')}
+            </div>
+          </div>` : ''}
+      `;
+    } else if (id === 'media') {
+      const med = disp.media || {};
+      const cover = med.coverStyle || 'vinyl';
+      const canSpin = cover === 'vinyl' || cover === 'sleeve';
+      bodyHtml = `
+        <div style="margin-bottom:12px;">
+          <div class="studio-label">Style de la pochette d'album</div>
+          <div class="pill-row">
+            ${[
+              { id: 'vinyl',  label: '◉ Vinyle tournant' },
+              { id: 'sleeve', label: '▣ Pochette + Disque' },
+              { id: 'square', label: '▢ Pochette carrée' },
+              { id: 'none',   label: 'Sans pochette' }
+            ].map(
+              (cs) => `<button class="seg-btn ${cover === cs.id ? 'selected' : ''}" data-media-cover="${cs.id}">${cs.label}</button>`
+            ).join('')}
+          </div>
+        </div>
+        <div class="toggle-grid">
+          ${canSpin ? chkRow('display.media.spinCover', 'Rotation du vinyle', med.spinCover !== false) : ''}
+          ${cover !== 'none' ? chkRow('display.media.showAmbientBg', 'Fond ambiant flouté (album)', med.showAmbientBg !== false) : ''}
+          ${chkRow('display.media.showTitle',     'Nom de la musique', med.showTitle !== false)}
+          ${chkRow('display.media.showArtist',    'Nom de l\'artiste', med.showArtist !== false)}
+          ${chkRow('display.media.showAlbum',     'Nom de l\'album', med.showAlbum !== false)}
+          ${chkRow('display.media.showProgress',  'Barre de progression & chrono', med.showProgress !== false)}
+          ${chkRow('display.media.showEqualizer', 'Égaliseur audio animé', med.showEqualizer !== false)}
+          ${chkRow('display.media.showControls',  'Boutons ⏮ ▶ ⏭', med.showControls !== false)}
+          ${chkRow('display.media.showSource',    'Badge lecteur (Spotify…)', med.showSource !== false)}
+        </div>
+      `;
+    } else if (id === 'clock') {
+      const clk = disp.clock || {};
+      const wxOn = clk.showWeather !== false;
+      bodyHtml = `
+        <div class="toggle-grid">
+          ${chkRow('display.clock.format24h',   'Format 24 heures', clk.format24h !== false)}
+          ${chkRow('display.clock.showSeconds', 'Afficher les secondes', clk.showSeconds !== false)}
+          ${chkRow('display.clock.showDate',    'Afficher la date', clk.showDate !== false)}
+          ${chkRow('display.clock.showWeather', 'Afficher le bloc météo', wxOn)}
+          ${wxOn ? chkRow('display.clock.showForecast', 'Prévisions météo sur 5 jours', Boolean(clk.showForecast)) : ''}
+        </div>
+      `;
+    } else if (id === 'stocks') {
+      const stk = disp.stocks || {};
+      bodyHtml = `
+        <div class="toggle-grid">
+          ${chkRow('display.stocks.showSparkline', 'Courbes sparklines', stk.showSparkline !== false)}
+          ${chkRow('display.stocks.compact',       'Mode compact', Boolean(stk.compact), 'Affiche plus de valeurs sur moins de hauteur')}
+          ${!stk.compact ? chkRow('display.stocks.showName', 'Nom complet des entreprises', stk.showName !== false) : ''}
+        </div>
+      `;
+    } else if (id === 'system') {
+      const sys = disp.system || {};
+      bodyHtml = `
+        <div class="toggle-grid">
+          ${chkRow('display.system.showOs',     'Nom de l\'OS & architecture', sys.showOs !== false)}
+          ${chkRow('display.system.showCpu',    'Barre d\'utilisation CPU', sys.showCpu !== false)}
+          ${chkRow('display.system.showRam',    'Barre d\'utilisation RAM', sys.showRam !== false)}
+          ${chkRow('display.system.showFooter', 'Threads & temps d\'activité', sys.showFooter !== false)}
+        </div>
+      `;
+    } else if (id === 'launcher') {
+      const lch = disp.launcher || {};
+      bodyHtml = `
+        <div class="studio-label">Disposition de la grille</div>
+        <div class="pill-row">
+          <button class="seg-btn ${Number(lch.cols || 3) === 2 ? 'selected' : ''}" data-launcher-cols="2">2 colonnes</button>
+          <button class="seg-btn ${Number(lch.cols || 3) !== 2 ? 'selected' : ''}" data-launcher-cols="3">3 colonnes</button>
+        </div>
+        <div class="widget-tip-bar">💡 Clique sur le bouton <strong>+</strong> directement sur le widget pour ajouter tes sites ou raccourcis.</div>
+      `;
+    } else if (id === 'quote') {
+      const quo = disp.quote || {};
+      bodyHtml = `
+        <div class="toggle-grid">
+          ${chkRow('display.quote.showGoal',  'Objectif du jour', quo.showGoal !== false, 'Modifiable d\'un clic sur le widget')}
+          ${chkRow('display.quote.showQuote', 'Citation inspirante', quo.showQuote !== false)}
+        </div>
+      `;
+    } else if (id === 'notes') {
+      bodyHtml = `<div class="widget-tip-bar">💡 Tes tâches se gèrent directement sur le bureau : ajoute avec <strong>+</strong>, coche pour barrer, ou supprime au survol.</div>`;
+    } else if (id === 'pomodoro') {
+      bodyHtml = `<div class="widget-tip-bar">💡 Minuteur interactif directement sur le bureau : bascule entre <strong>Focus 25 min</strong> et <strong>Pause 5 min</strong> d'un clic.</div>`;
+    } else if (id === 'countdown') {
+      bodyHtml = `<div class="widget-tip-bar">💡 Clique sur <strong>+</strong> directement sur le widget pour ajouter tes dates importantes (examens, soutenances, vacances…).</div>`;
+    }
+
+    return `
+      <div class="studio-card widget-inspector-card">
+        <div class="studio-card-head">
+          <div class="card-title-wrap">
+            <span class="card-ico">${info.icon}</span>
+            <div>
+              <div class="card-title">Réglages · ${esc(reg.title)}</div>
+              <div class="card-sub">${esc(info.desc)}</div>
+            </div>
+          </div>
+          <div class="inspector-status-right">
+            <span class="status-pill ${isEnabled ? 'on' : ''}">${isEnabled ? 'Actif' : 'Masqué'}</span>
+            <input type="checkbox" class="pro-switch" ${isEnabled ? 'checked' : ''} data-toggle-key="widget.${id}" title="Afficher / Masquer ce widget" />
+          </div>
+        </div>
+        ${bodyHtml}
+      </div>
+    `;
+  }
+
+  function renderDisplayTab(disp) {
+    const regList = window.WIDGET_REGISTRY || [];
+    if (!regList.some((w) => w.id === selectedWidgetId)) {
+      selectedWidgetId = firstEnabledWidget();
+    }
 
     return `
       <div class="page-header">
         <div>
           <h2 class="studio-heading">Widgets & Options d'affichage</h2>
-          <p class="studio-hint">Active les modules utiles sur ton bureau et ajuste leurs détails.</p>
+          <p class="studio-hint">Active tes widgets avec l'interrupteur, puis clique sur une carte pour régler uniquement ses options.</p>
+        </div>
+      </div>
+
+      <div class="studio-card">
+        <div class="studio-card-head compact">
+          <div class="card-title-wrap">
+            <span class="card-ico">⊞</span>
+            <div>
+              <div class="card-title">Catalogue des widgets (${regList.length})</div>
+              <div class="card-sub">Sélectionne un widget pour afficher ses réglages ci-dessous</div>
+            </div>
+          </div>
+        </div>
+        <div class="widget-toggle-grid">
+          ${regList.map((w) => {
+            const on = Boolean(state.widgets?.[w.id]?.enabled);
+            const selected = selectedWidgetId === w.id;
+            const info = WIDGET_INFO[w.id] || { icon: '◈', desc: '' };
+            return `
+              <div class="widget-card-toggle ${on ? 'is-on' : ''} ${selected ? 'is-selected' : ''}" data-select-widget="${esc(w.id)}">
+                <span class="widget-card-ico">${info.icon}</span>
+                <div class="toggle-copy">
+                  <span class="toggle-title">${esc(w.title)}</span>
+                  <span class="toggle-sub">${esc(info.desc)}</span>
+                </div>
+                <input type="checkbox" class="pro-switch" ${on ? 'checked' : ''} data-toggle-key="widget.${w.id}" title="Activer / Désactiver" />
+              </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      ${renderSelectedWidgetInspector(selectedWidgetId, disp)}
+    `;
+  }
+
+  /* =========================================================================
+   * TAB 4 — PARAMÈTRES (Modules actifs + Automatisation + Raccourcis)
+   * ========================================================================= */
+  function renderSettingsTab() {
+    const mods = state.modules || { widgets: true, stickers: true };
+    const visOn = state.visualMode !== 'windows';
+
+    return `
+      <div class="page-header">
+        <div>
+          <h2 class="studio-heading">Paramètres généraux</h2>
+          <p class="studio-hint">Contrôle global des 3 modules indépendants, du mode jeu et du comportement du bureau.</p>
         </div>
       </div>
 
       <div class="studio-card">
         <div class="studio-card-head">
           <div class="card-title-wrap">
-            <span class="card-ico">⊞</span>
+            <span class="card-ico">◉</span>
             <div>
-              <div class="card-title">Catalogue des widgets (${(window.WIDGET_REGISTRY || []).length})</div>
-              <div class="card-sub">Chaque widget est déplaçable en Mode personnalisation</div>
+              <div class="card-title">Modules indépendants</div>
+              <div class="card-sub">Active ou mets en pause chaque couche indépendamment</div>
             </div>
           </div>
         </div>
-        <div class="widget-toggle-grid">
-          ${(window.WIDGET_REGISTRY || []).map((w) => {
-            const on = Boolean(state.widgets?.[w.id]?.enabled);
-            const info = WIDGET_INFO[w.id] || { icon: '◈', desc: '' };
-            return `
-              <label class="widget-card-toggle ${on ? 'is-on' : ''}">
-                <span class="widget-card-ico">${info.icon}</span>
-                <div class="toggle-copy">
-                  <span class="toggle-title">${esc(w.title)}</span>
-                  <span class="toggle-sub">${esc(info.desc)}</span>
-                </div>
-                <input type="checkbox" class="pro-switch" ${on ? 'checked' : ''} data-toggle-key="widget.${w.id}" />
-              </label>`;
-          }).join('')}
+        <div class="stack-col">
+          ${state.visualAvailable ? `
+            <label class="toggle-row">
+              <div class="toggle-copy">
+                <span class="toggle-title"><span class="mod-dot ${visOn ? 'on' : ''}" style="display:inline-block;margin-right:7px;"></span>Visuel Fedora / Hyprland</span>
+                <span class="toggle-sub">Barre supérieure, dock et thème bureau (bascule vers Windows classique si désactivé)</span>
+              </div>
+              <input type="checkbox" class="pro-switch" ${visOn ? 'checked' : ''} data-module-toggle="visuel" />
+            </label>` : ''}
+          <label class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title"><span class="mod-dot ${mods.widgets !== false ? 'on' : ''}" style="display:inline-block;margin-right:7px;"></span>Module Widgets</span>
+              <span class="toggle-sub">Affiche ou masque l'ensemble des widgets actifs d'un seul geste</span>
+            </div>
+            <input type="checkbox" class="pro-switch" ${mods.widgets !== false ? 'checked' : ''} data-module-toggle="widgets" />
+          </label>
+          <label class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title"><span class="mod-dot ${mods.stickers !== false ? 'on' : ''}" style="display:inline-block;margin-right:7px;"></span>Module Stickers</span>
+              <span class="toggle-sub">Affiche ou masque l'ensemble des stickers décoratifs sur le bureau</span>
+            </div>
+            <input type="checkbox" class="pro-switch" ${mods.stickers !== false ? 'checked' : ''} data-module-toggle="stickers" />
+          </label>
         </div>
       </div>
 
@@ -457,145 +647,38 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
             <span class="card-ico">⚡</span>
             <div>
               <div class="card-title">Automatisation & Placement</div>
-              <div class="card-sub">Optimisation jeu (Valorant / Steam) et alignement magnétique</div>
+              <div class="card-sub">Performances en jeu (Valorant / Steam) et alignement magnétique</div>
             </div>
           </div>
         </div>
         <div class="toggle-grid">
-          ${chk('root.autoGameMode', 'Mode Jeu automatique', state.autoGameMode !== false, 'Met en pause les widgets pendant Valorant / Steam')}
-          ${chk('root.snapToGrid', 'Grille magnétique', state.snapToGrid !== false, 'Aligne proprement les bords lors du déplacement')}
+          ${chkRow('root.autoGameMode', 'Mode Jeu automatique', state.autoGameMode !== false, 'Met en pause widgets & stickers pendant Valorant / Steam')}
+          ${chkRow('root.snapToGrid',   'Grille magnétique', state.snapToGrid !== false, 'Aligne proprement les bords lors du déplacement')}
         </div>
       </div>
 
       <div class="studio-card">
         <div class="studio-card-head">
           <div class="card-title-wrap">
-            <span class="card-ico">◉</span>
+            <span class="card-ico">⌨</span>
             <div>
-              <div class="card-title">Musique : Vinyle & Pochette Tournante</div>
-              <div class="card-sub">Chaque élément est optionnel — active uniquement ce que tu veux voir</div>
+              <div class="card-title">Raccourcis & Réinitialisation</div>
+              <div class="card-sub">Astuces rapides pour manipuler ton bureau sans ouvrir le Studio</div>
             </div>
           </div>
-          <label class="mod-row" style="gap:8px;">
-            <span style="font-size:11px;color:#8c92ac;">Widget Vinyle</span>
-            <input type="checkbox" class="pro-switch" ${state.widgets?.vinyl?.enabled ? 'checked' : ''} data-toggle-key="widget.vinyl" />
-          </label>
         </div>
-
-        <div class="studio-label">Vitesse de rotation du disque</div>
-        <div class="pill-row" style="margin-bottom:12px;">
-          ${[
-            { id: 'slow',   label: 'Lent (33 tours)' },
-            { id: 'normal', label: 'Normal' },
-            { id: 'fast',   label: 'Rapide (45 tours)' }
-          ].map(
-            (sp) => `<button class="seg-btn ${(vin.spinSpeed || 'normal') === sp.id ? 'selected' : ''}" data-vinyl-speed="${sp.id}">${sp.label}</button>`
-          ).join('')}
-        </div>
-
-        <div class="toggle-grid">
-          ${chk('display.vinyl.spin',             'Faire tourner la pochette', vin.spin !== false)}
-          ${chk('display.vinyl.showTonearm',      'Bras de platine animé', vin.showTonearm !== false)}
-          ${chk('display.vinyl.showProgressRing', 'Anneau de progression circulaire', vin.showProgressRing !== false)}
-          ${chk('display.vinyl.showTitle',        'Nom de la musique', vin.showTitle !== false)}
-          ${chk('display.vinyl.showArtist',       'Nom de l\'artiste', vin.showArtist !== false)}
-          ${chk('display.vinyl.showAlbum',        'Nom de l\'album', Boolean(vin.showAlbum))}
-          ${chk('display.vinyl.showControls',     'Contrôles rapides (⏮ ▶ ⏭)', vin.showControls !== false)}
-          ${chk('display.vinyl.frameless',        'Mode flottant sans cadre', Boolean(vin.frameless), 'Pose le vinyle directement sur le fond d\'écran')}
-        </div>
-      </div>
-
-      <div class="studio-card">
-        <div class="studio-card-head">
-          <div class="card-title-wrap">
-            <span class="card-ico">♪</span>
-            <div>
-              <div class="card-title">Musique : Lecteur Média / Spotify</div>
-              <div class="card-sub">Personnalise la pochette, la barre de temps, le fond ambiant et l'égaliseur</div>
-            </div>
+        <div class="shortcut-list">
+          <div class="shortcut-row">
+            <span>Voir tes widgets par-dessus tes fenêtres (mode Peek)</span>
+            <kbd class="kbd-pill">${esc(state.peekShortcut || 'Ctrl + Alt + W')}</kbd>
           </div>
-          <label class="mod-row" style="gap:8px;">
-            <span style="font-size:11px;color:#8c92ac;">Widget Lecteur</span>
-            <input type="checkbox" class="pro-switch" ${state.widgets?.media?.enabled ? 'checked' : ''} data-toggle-key="widget.media" />
-          </label>
-        </div>
-
-        <div class="studio-label">Style de la pochette d'album</div>
-        <div class="pill-row" style="margin-bottom:12px;">
-          ${[
-            { id: 'vinyl',  label: '◉ Vinyle tournant' },
-            { id: 'sleeve', label: '▣ Pochette + Disque' },
-            { id: 'square', label: '▢ Pochette carrée' },
-            { id: 'none',   label: 'Sans pochette' }
-          ].map(
-            (cs) => `<button class="seg-btn ${(med.coverStyle || 'vinyl') === cs.id ? 'selected' : ''}" data-media-cover="${cs.id}">${cs.label}</button>`
-          ).join('')}
-        </div>
-
-        <div class="toggle-grid">
-          ${chk('display.media.spinCover',     'Rotation de la pochette', med.spinCover !== false)}
-          ${chk('display.media.showAmbientBg', 'Fond ambiant flouté (album)', med.showAmbientBg !== false)}
-          ${chk('display.media.showTitle',     'Nom de la musique', med.showTitle !== false)}
-          ${chk('display.media.showArtist',    'Nom de l\'artiste', med.showArtist !== false)}
-          ${chk('display.media.showAlbum',     'Nom de l\'album', med.showAlbum !== false)}
-          ${chk('display.media.showProgress',  'Barre de progression & chrono', med.showProgress !== false)}
-          ${chk('display.media.showEqualizer', 'Égaliseur audio animé', med.showEqualizer !== false)}
-          ${chk('display.media.showControls',  'Boutons ⏮ ▶ ⏭', med.showControls !== false)}
-          ${chk('display.media.showSource',    'Badge lecteur (Spotify…)', med.showSource !== false)}
-        </div>
-      </div>
-
-      <div class="two-col" style="align-items:start;">
-        <div class="studio-card">
-          <div class="studio-card-head">
-            <div class="card-title-wrap">
-              <span class="card-ico">◷</span>
-              <div><div class="card-title">Horloge & Météo</div></div>
-            </div>
-          </div>
-          <div class="stack-col">
-            ${chk('display.clock.format24h',    'Format 24 heures', clk.format24h !== false)}
-            ${chk('display.clock.showSeconds',  'Afficher les secondes', clk.showSeconds !== false)}
-            ${chk('display.clock.showDate',     'Afficher la date', clk.showDate !== false)}
-            ${chk('display.clock.showWeather',  'Bloc météo', clk.showWeather !== false)}
-            ${chk('display.clock.showForecast', 'Prévisions 5 jours', Boolean(clk.showForecast))}
+          <div class="shortcut-row">
+            <span>Pivoter un sticker directement sur le bureau (Mode personnalisation)</span>
+            <kbd class="kbd-pill">Molette (±5°) · Shift + Molette (±15°)</kbd>
           </div>
         </div>
-
-        <div class="studio-card">
-          <div class="studio-card-head">
-            <div class="card-title-wrap">
-              <span class="card-ico">◫</span>
-              <div><div class="card-title">Système & Bourse</div></div>
-            </div>
-          </div>
-          <div class="stack-col">
-            ${chk('display.system.showOs',        'Système : Nom de l\'OS', sys.showOs !== false)}
-            ${chk('display.system.showCpu',       'Système : Barre CPU', sys.showCpu !== false)}
-            ${chk('display.system.showRam',       'Système : Barre RAM', sys.showRam !== false)}
-            ${chk('display.system.showFooter',    'Système : Threads & Uptime', sys.showFooter !== false)}
-            ${chk('display.stocks.showSparkline', 'Bourse : Courbes sparklines', stk.showSparkline !== false)}
-            ${chk('display.stocks.compact',       'Bourse : Mode compact', Boolean(stk.compact))}
-          </div>
-        </div>
-      </div>
-
-      <div class="studio-card">
-        <div class="two-col">
-          <div>
-            <div class="studio-label">Raccourcis Rapides</div>
-            <div class="pill-row">
-              <button class="seg-btn ${Number(lch.cols || 3) === 2 ? 'selected' : ''}" data-launcher-cols="2">2 colonnes</button>
-              <button class="seg-btn ${Number(lch.cols || 3) !== 2 ? 'selected' : ''}" data-launcher-cols="3">3 colonnes</button>
-            </div>
-          </div>
-          <div>
-            <div class="studio-label">Objectif & Inspiration</div>
-            <div class="toggle-grid">
-              ${chk('display.quote.showGoal',  'Objectif du jour', quo.showGoal !== false)}
-              ${chk('display.quote.showQuote', 'Citation du jour', quo.showQuote !== false)}
-            </div>
-          </div>
+        <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+          <button class="studio-action-btn subtle" data-act="reset-pos">↺ Réinitialiser toutes les positions par défaut</button>
         </div>
       </div>
     `;
@@ -660,13 +743,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     `;
   }
 
-  // Shared sticky preview stage with interactive 360° rotation dial + quick transform bar
+  // Shared sticky preview stage: drag ANYWHERE inside the stage (or use mouse wheel) for silky 360° rotation
   function renderInteractivePreviewDock(item, prefix) {
     const rot = normalizeDeg(item.rotation || 0);
     const { x: hx, y: hy } = getHandleCoords(rot, 64);
     const rotText = `${rot > 0 ? '+' : ''}${rot}°`;
 
-    // Build subtle compass ticks every 15°
     const ticks = [];
     for (let deg = 0; deg < 360; deg += 15) {
       const major = deg % 90 === 0;
@@ -683,19 +765,18 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
     return `
       <div class="stk-stage-dock">
-        <div class="preview-stage" id="${prefix}-preview" data-rot-stage="${prefix}">
-          <span class="stage-hint">↻ Glisse la poignée pour pivoter</span>
+        <div class="preview-stage is-rotatable" id="${prefix}-preview" data-rot-stage="${prefix}" title="Glisse ou utilise la molette pour pivoter (Alt = angle libre)">
+          <span class="stage-hint">↻ Glisse n'importe où ou molette pour pivoter</span>
           <span class="stage-angle-pill ${rot !== 0 ? 'non-zero' : ''}" id="${prefix}-rot-badge">${rotText}</span>
 
           <div class="preview-visual-wrap" id="${prefix}-visual-wrap">
             ${window.renderStickerVisual(item)}
           </div>
 
-          <svg class="rot-dial-svg" viewBox="0 0 156 156" data-rot-dial="${prefix}" aria-label="Molette de rotation 360°">
+          <svg class="rot-dial-svg" viewBox="0 0 156 156" id="${prefix}-rot-svg" aria-label="Molette de rotation 360°">
             <circle cx="78" cy="78" r="64" class="dial-ring-track" />
             ${ticks.join('')}
             <line x1="78" y1="78" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" class="dial-needle" id="${prefix}-dial-needle" />
-            <circle cx="78" cy="78" r="64" class="dial-ring-hit" />
             <g class="dial-handle-group" id="${prefix}-dial-handle" transform="translate(${hx.toFixed(1)}, ${hy.toFixed(1)})">
               <circle r="11" class="dial-handle-halo" />
               <circle r="6.5" class="dial-handle-dot" />
@@ -838,7 +919,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
             <div class="studio-card">
               <div class="studio-card-head compact">
                 <div class="card-title">Transformation & Dimensions</div>
-                <span class="card-badge">${draft.size} px · ${rot > 0 ? '+' : ''}${rot}°</span>
+                <span class="card-badge" id="draft-dim-badge">${draft.size} px · ${rot > 0 ? '+' : ''}${rot}°</span>
               </div>
 
               <div class="control-block">
@@ -980,7 +1061,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         <div class="studio-card">
           <div class="studio-card-head compact">
             <div class="card-title">Transformation & Dimensions</div>
-            <span class="card-badge">${size} px · ${rot > 0 ? '+' : ''}${rot}°</span>
+            <span class="card-badge" id="insp-dim-badge">${size} px · ${rot > 0 ? '+' : ''}${rot}°</span>
           </div>
 
           <div class="control-block">
@@ -1117,14 +1198,14 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
       <div class="stk-detail-footer">
         <button class="studio-action-btn ${!state.locked ? 'editing-on' : ''}" style="flex:1;" data-act="toggle-edit">
-          ${!state.locked ? '✓ Terminer et verrouiller le bureau' : '✎ Déplacer ce sticker sur le bureau'}
+          ${!state.locked ? '✓ Terminer et verrouiller le bureau' : '✎ Déplacer / Pivoter sur le bureau'}
         </button>
       </div>
     `;
   }
 
   /* =========================================================================
-   * 60 FPS LIVE PREVIEW UPDATERS (no full DOM rebuild during drag/slide)
+   * ROCK-SOLID 60 FPS ROTATION ENGINE (zero snap-back, zero lag)
    * ========================================================================= */
   function updateDialDom(prefix, rot, flipX, flipY) {
     const rotText = `${rot > 0 ? '+' : ''}${rot}°`;
@@ -1143,14 +1224,31 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       badge.classList.toggle('non-zero', rot !== 0);
     }
     const pill = document.getElementById(`${prefix}-rot-pill`);
-    if (pill) pill.textContent = rotText;
+    if (pill) {
+      pill.textContent = rotText;
+      pill.parentElement?.classList.toggle('is-zero', rot === 0);
+    }
     const val = document.getElementById(`${prefix}-rot-val`);
     if (val) val.textContent = rotText;
+
+    const dimBadge = document.getElementById(`${prefix}-dim-badge`);
+    if (dimBadge) {
+      const sz = prefix === 'insp' ? Math.round(getSelectedSticker()?.width || 150) : draft.size;
+      dimBadge.textContent = `${sz} px · ${rotText}`;
+    }
 
     const slider = prefix === 'insp'
       ? root.querySelector('[data-insp-rot]')
       : root.querySelector('[data-act="draft-rot"]');
     if (slider) slider.value = String(rot);
+
+    // Highlight matching quick-preset chip without full DOM rebuild
+    root.querySelectorAll(`[data-rot-set^="${prefix}:"]`).forEach((btn) => {
+      if (btn.classList.contains('mini-chip')) {
+        const deg = Number(btn.dataset.rotSet.split(':')[1]);
+        btn.classList.toggle('selected', deg === rot);
+      }
+    });
 
     const wrap = document.getElementById(`${prefix}-visual-wrap`);
     const stage = wrap?.querySelector('.sticker-stage');
@@ -1164,11 +1262,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     if (wrap && item) wrap.innerHTML = window.renderStickerVisual(item);
   }
 
-  // Interactive 360° pointer drag on the preview compass dial
-  let dialDrag = null; // { prefix, svg, lastSent }
+  let dialDrag = null; // { prefix, stageEl, pointerId }
   let rotSyncTimer = null;
+  let rotCommitSeq = 0;
+  let stageWheelTimer = null;
 
-  function applyRotationLive(prefix, deg, commitNow = false) {
+  function sendRotationLive(prefix, deg, commitNow = false) {
     const rot = normalizeDeg(deg);
     if (prefix === 'draft') {
       draft.rotation = rot;
@@ -1183,54 +1282,89 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     if (commitNow) {
       clearTimeout(rotSyncTimer);
       rotSyncTimer = null;
-      api.updateSticker(cur.id, { rotation: rot }).then((s) => { state = s; });
+      const mySeq = ++rotCommitSeq;
+      const targetId = cur.id;
+      api.updateSticker(targetId, { rotation: rot }).then((s) => {
+        if (mySeq === rotCommitSeq && !dialDrag) {
+          state = s;
+          // Update left master list tag cleanly without interrupting focus
+          const card = root.querySelector(`[data-select-stk="${CSS.escape(targetId)}"] .stk-card-tags`);
+          const updated = getSelectedSticker();
+          if (card && updated) {
+            const r2 = normalizeDeg(updated.rotation || 0);
+            card.innerHTML = `${finishLabel(updated.finish || 'clean')}${r2 !== 0 ? ` · <strong>${r2 > 0 ? '+' : ''}${r2}°</strong>` : ''}${updated.anim && updated.anim !== 'none' ? ` · ${animLabel(updated.anim)}` : ''}`;
+          }
+        }
+      });
     } else if (!rotSyncTimer) {
       rotSyncTimer = setTimeout(() => {
         rotSyncTimer = null;
         const latest = getSelectedSticker();
-        if (latest) api.updateSticker(latest.id, { rotation: latest.rotation }).then((s) => { state = s; });
-      }, 45);
+        if (latest) {
+          // _live=true: fast single-window update, NEVER overwrites local Studio state while dragging!
+          api.updateSticker(latest.id, { rotation: latest.rotation, _live: true });
+        }
+      }, 36);
     }
   }
 
-  function angleFromPointer(svgEl, clientX, clientY, altKey) {
-    const rect = svgEl.getBoundingClientRect();
+  function angleFromPointer(stageEl, clientX, clientY, altKey) {
+    const svg = stageEl.querySelector('.rot-dial-svg') || stageEl;
+    const rect = svg.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const deg = (Math.atan2(clientX - cx, -(clientY - cy)) * 180) / Math.PI;
     return snapAngle(deg, altKey);
   }
 
+  // Drag ANYWHERE inside .preview-stage to rotate smoothly!
   root.addEventListener('pointerdown', (e) => {
-    const hit = e.target.closest('.dial-handle-group, .dial-ring-hit');
-    if (!hit) return;
-    const svg = hit.closest('[data-rot-dial]');
-    if (!svg) return;
+    const stageEl = e.target.closest('[data-rot-stage]');
+    if (!stageEl || e.button !== 0) return;
     e.preventDefault();
-    const prefix = svg.dataset.rotDial;
-    dialDrag = { prefix, svg };
-    svg.classList.add('is-dragging');
-    try { svg.setPointerCapture(e.pointerId); } catch {}
-    applyRotationLive(prefix, angleFromPointer(svg, e.clientX, e.clientY, e.altKey), false);
+    const prefix = stageEl.dataset.rotStage;
+    dialDrag = { prefix, stageEl, pointerId: e.pointerId };
+    stageEl.classList.add('is-dragging');
+    try { stageEl.setPointerCapture(e.pointerId); } catch {}
+    sendRotationLive(prefix, angleFromPointer(stageEl, e.clientX, e.clientY, e.altKey), false);
   });
 
   window.addEventListener('pointermove', (e) => {
     if (!dialDrag) return;
-    applyRotationLive(dialDrag.prefix, angleFromPointer(dialDrag.svg, e.clientX, e.clientY, e.altKey), false);
+    sendRotationLive(dialDrag.prefix, angleFromPointer(dialDrag.stageEl, e.clientX, e.clientY, e.altKey), false);
   });
 
-  window.addEventListener('pointerup', (e) => {
+  const finishDialDrag = (e) => {
     if (!dialDrag) return;
-    const { prefix, svg } = dialDrag;
-    svg.classList.remove('is-dragging');
+    const { prefix, stageEl, pointerId } = dialDrag;
+    stageEl.classList.remove('is-dragging');
+    try { stageEl.releasePointerCapture(pointerId); } catch {}
     dialDrag = null;
-    const deg = angleFromPointer(svg, e.clientX, e.clientY, e.altKey);
-    applyRotationLive(prefix, deg, true);
-    if (prefix === 'insp') {
-      // Refresh badges & preset pill highlights after drag ends
-      setTimeout(() => render(), 60);
-    }
-  });
+    const deg = e ? angleFromPointer(stageEl, e.clientX, e.clientY, e.altKey) : (prefix === 'draft' ? draft.rotation : getSelectedSticker()?.rotation || 0);
+    sendRotationLive(prefix, deg, true);
+  };
+
+  window.addEventListener('pointerup', finishDialDrag);
+  window.addEventListener('pointercancel', finishDialDrag);
+
+  // Mouse wheel directly on the Studio preview stage to fine-rotate (±5°, Shift = ±15°)
+  root.addEventListener(
+    'wheel',
+    (e) => {
+      const stageEl = e.target.closest('[data-rot-stage]');
+      if (!stageEl) return;
+      e.preventDefault();
+      const prefix = stageEl.dataset.rotStage;
+      const step = e.shiftKey ? 15 : 5;
+      const delta = e.deltaY > 0 ? step : -step;
+      const base = prefix === 'draft' ? (draft.rotation || 0) : (getSelectedSticker()?.rotation || 0);
+      const next = normalizeDeg(base + delta);
+      sendRotationLive(prefix, next, false);
+      clearTimeout(stageWheelTimer);
+      stageWheelTimer = setTimeout(() => sendRotationLive(prefix, next, true), 180);
+    },
+    { passive: false }
+  );
 
   /* =========================================================================
    * CLICK HANDLING
@@ -1238,6 +1372,16 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   root.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('[data-tab]');
     if (tabBtn) { activeTab = tabBtn.dataset.tab; render(); return; }
+
+    // Select widget card in Master-Detail Widgets tab (ignore direct clicks on its switch)
+    if (!e.target.closest('[data-toggle-key]')) {
+      const wCard = e.target.closest('[data-select-widget]');
+      if (wCard) {
+        selectedWidgetId = wCard.dataset.selectWidget;
+        render();
+        return;
+      }
+    }
 
     const applyPal = e.target.closest('[data-apply-palette]');
     if (applyPal) {
@@ -1282,14 +1426,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const [prefix, deltaStr] = rotStepBtn.dataset.rotStep.split(':');
       const delta = Number(deltaStr);
       if (prefix === 'draft') {
-        draft.rotation = normalizeDeg((draft.rotation || 0) + delta);
-        render();
+        sendRotationLive('draft', (draft.rotation || 0) + delta, true);
       } else if (selectedStickerId) {
         const cur = getSelectedSticker();
-        if (cur) {
-          state = await api.updateSticker(selectedStickerId, { rotation: normalizeDeg((cur.rotation || 0) + delta) });
-          render();
-        }
+        if (cur) sendRotationLive('insp', (cur.rotation || 0) + delta, true);
       }
       return;
     }
@@ -1298,14 +1438,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const rotSetBtn = e.target.closest('[data-rot-set]');
     if (rotSetBtn) {
       const [prefix, degStr] = rotSetBtn.dataset.rotSet.split(':');
-      const deg = normalizeDeg(Number(degStr));
-      if (prefix === 'draft') {
-        draft.rotation = deg;
-        render();
-      } else if (selectedStickerId) {
-        state = await api.updateSticker(selectedStickerId, { rotation: deg });
-        render();
-      }
+      sendRotationLive(prefix, Number(degStr), true);
       return;
     }
 
@@ -1559,6 +1692,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       if (parts[0] === 'root') {
         state = await api.updateConfig({ [parts[1]]: el.checked });
       } else if (parts[0] === 'widget') {
+        selectedWidgetId = parts[1];
         state = await api.updateConfig({ widgets: { [parts[1]]: { enabled: el.checked } } });
       } else if (parts[0] === 'display') {
         const patch = { display: { [parts[1]]: { [parts[2]]: el.checked } } };
@@ -1626,15 +1760,28 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
     if (el.dataset.inspRot) {
-      clearTimeout(rotSyncTimer);
-      rotSyncTimer = null;
-      state = await api.updateSticker(el.dataset.inspRot, { rotation: normalizeDeg(Number(el.value)) });
-      render();
+      sendRotationLive('insp', Number(el.value), true);
       return;
     }
     if (el.dataset.act === 'draft-rot') {
-      draft.rotation = normalizeDeg(Number(el.value));
+      sendRotationLive('draft', Number(el.value), true);
+      return;
+    }
+    if (el.dataset.inspSize) {
+      state = await api.updateSticker(el.dataset.inspSize, { size: Number(el.value) });
       render();
+      return;
+    }
+    if (el.dataset.inspOp) {
+      state = await api.updateSticker(el.dataset.inspOp, { opacity: Number(el.value) / 100 });
+      return;
+    }
+    if (el.dataset.inspGlow) {
+      state = await api.updateSticker(el.dataset.inspGlow, { glow: Number(el.value) });
+      return;
+    }
+    if (el.dataset.inspSpeed) {
+      state = await api.updateSticker(el.dataset.inspSpeed, { speed: Number(el.value) / 100 });
     }
   });
 
@@ -1659,7 +1806,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
     if (el.dataset.act === 'draft-rot') {
-      applyRotationLive('draft', Number(el.value), false);
+      sendRotationLive('draft', Number(el.value), false);
       return;
     }
     if (el.dataset.act === 'draft-size') {
@@ -1694,44 +1841,62 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const sz = Number(el.value);
       const v = document.getElementById('insp-sz-val');
       if (v) v.textContent = `${sz} px`;
-      state = await api.updateSticker(el.dataset.inspSize, { size: sz });
+      const cur = getSelectedSticker();
+      if (cur) cur.width = sz;
+      api.updateSticker(el.dataset.inspSize, { size: sz, _live: true });
       return;
     }
     if (el.dataset.inspOp) {
       const op = Number(el.value) / 100;
       const v = document.getElementById('insp-op-val');
       if (v) v.textContent = `${el.value}%`;
+      const cur = getSelectedSticker();
+      if (cur) cur.opacity = op;
       const stage = document.querySelector('#insp-visual-wrap .sticker-stage');
       if (stage) stage.style.opacity = String(op);
-      state = await api.updateSticker(el.dataset.inspOp, { opacity: op });
+      api.updateSticker(el.dataset.inspOp, { opacity: op, _live: true });
       return;
     }
     if (el.dataset.inspRot) {
-      applyRotationLive('insp', Number(el.value), false);
+      sendRotationLive('insp', Number(el.value), false);
       return;
     }
     if (el.dataset.inspGlow) {
       const g = Number(el.value);
       const v = document.getElementById('insp-glow-val');
       if (v) v.textContent = `${g}%`;
-      state = await api.updateSticker(el.dataset.inspGlow, { glow: g });
-      updateVisualWrapOnly('insp', getSelectedSticker());
+      const cur = getSelectedSticker();
+      if (cur) cur.glow = g;
+      api.updateSticker(el.dataset.inspGlow, { glow: g, _live: true });
+      updateVisualWrapOnly('insp', cur);
       return;
     }
     if (el.dataset.inspSpeed) {
       const sp = Number(el.value) / 100;
       const v = document.getElementById('insp-spd-val');
       if (v) v.textContent = `${sp.toFixed(1)}×`;
-      state = await api.updateSticker(el.dataset.inspSpeed, { speed: sp });
-      updateVisualWrapOnly('insp', getSelectedSticker());
+      const cur = getSelectedSticker();
+      if (cur) cur.speed = sp;
+      api.updateSticker(el.dataset.inspSpeed, { speed: sp, _live: true });
+      updateVisualWrapOnly('insp', cur);
     }
   });
 
   api.onConfigUpdated((newCfg) => {
+    if (dialDrag) return;
     const prevLocked = state.locked;
+    const prevSel = getSelectedSticker();
     state = newCfg;
     document.documentElement.setAttribute('data-theme', state.theme === 'light' ? 'light' : 'dark');
-    if (prevLocked !== state.locked && !dialDrag) render();
+    if (prevLocked !== state.locked) {
+      render();
+      return;
+    }
+    // Sync Studio rotation dial smoothly if user rotated the sticker directly on the desktop via mouse wheel!
+    const nextSel = getSelectedSticker();
+    if (activeTab === 'stickers' && stickerView === 'inspect' && prevSel && nextSel && prevSel.rotation !== nextSel.rotation) {
+      updateDialDom('insp', normalizeDeg(nextSel.rotation || 0), nextSel.flipX, nextSel.flipY);
+    }
   });
 
   render();

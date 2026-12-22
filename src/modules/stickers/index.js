@@ -246,13 +246,25 @@ function createStickersModule(ctx) {
     return created;
   }
 
+  let saveDebounceTimer = null;
+
+  function sendToSticker(id, payload) {
+    const win = windows.get(id);
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('config-updated', payload);
+    }
+  }
+
   function update(id, patch) {
     const cfg = getConfig();
+    const isLive = Boolean(patch && patch._live);
+    const cleanPatch = { ...(patch || {}) };
+    delete cleanPatch._live;
     cfg.stickers = (cfg.stickers || []).map((s) => {
       if (s.id !== id) return s;
-      const next = { ...s, ...patch };
-      if (patch.size) {
-        const sz = Math.max(70, Math.min(420, Number(patch.size)));
+      const next = { ...s, ...cleanPatch };
+      if (cleanPatch.size) {
+        const sz = Math.max(70, Math.min(420, Number(cleanPatch.size)));
         next.width = sz;
         next.height = sz;
         const win = windows.get(id);
@@ -263,7 +275,17 @@ function createStickersModule(ctx) {
       }
       return next;
     });
-    saveConfig(cfg);
+    if (isLive) {
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = setTimeout(() => {
+        saveDebounceTimer = null;
+        saveConfig(getConfig());
+      }, 220);
+    } else {
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = null;
+      saveConfig(cfg);
+    }
   }
 
   function remove(id) {
@@ -386,6 +408,7 @@ function createStickersModule(ctx) {
     libraryDir: STICKER_LIBRARY_DIR,
     add,
     update,
+    sendToSticker,
     remove,
     duplicate,
     reorder,

@@ -956,8 +956,17 @@ ipcMain.handle('add-sticker', (_event, sticker) => {
 
 ipcMain.handle('update-sticker', (_event, { id, patch }) => {
   stickersModule.update(id, patch);
-  syncWindows();
-  return getClientState();
+  const payload = getClientState();
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'enabled')) {
+    syncWindows();
+    return getClientState();
+  }
+  stickersModule.sendToSticker(id, payload);
+  // Only notify Studio if the update came from a desktop sticker (e.g. mouse-wheel rotation)
+  if (studioWin && !studioWin.isDestroyed() && _event.sender !== studioWin.webContents) {
+    studioWin.webContents.send('config-updated', payload);
+  }
+  return payload;
 });
 
 ipcMain.handle('delete-sticker', (_event, id) => {
