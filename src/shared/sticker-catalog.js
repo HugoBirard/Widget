@@ -75,7 +75,6 @@ const CATALOG_UNIVERSES = [
       { label: 'Splatoon 3',      style: 'splatoon', q: '', license: 'all' },
       { label: 'Valorant',        style: 'valorant', q: '', license: 'all' },
       { label: 'Pokémon',         style: 'pixel', q: '', license: 'all' },
-      { label: 'Jet Set Radio',   style: 'streetart', q: '', license: 'all' },
       { label: 'Zelda',           style: 'live', q: 'zelda', license: 'all' },
       { label: 'Hollow Knight',   style: 'live', q: 'hollow', license: 'all' },
       { label: 'Minecraft',       style: 'live', q: 'minecraft', license: 'all' },

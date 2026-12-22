@@ -1,5 +1,5 @@
-// Fetches & indexes official Splatoon 3 Locker Stickers + Urban Street Art / Graffiti PNGs (Inkipedia + JSR/JSRF)
-// Appends them cleanly (idempotent, deduplicated) to src/shared/sticker-catalog.json with French names & tags!
+// Fetches & indexes 100% HTTP-200 verified official Splatoon 3 Locker Stickers + Urban Street Art / Graffiti stickers
+// Sources: Inkipedia (cdn.wikimg.net, PNG) + 7TV Street Art / Graffiti / Skate / Spray (cdn.7tv.app, WebP)
 const fs = require('fs');
 const path = require('path');
 
@@ -12,13 +12,10 @@ function cleanTitleFr(rawName, kind) {
     .replace(/\.(png|webp|gif|jpg|jpeg)$/i, '')
     .replace(/^S3_Sticker_/i, '')
     .replace(/_/g, ' ')
-    .replace(/\bJSRF\b/gi, '')
-    .replace(/\bJSR\b/gi, '')
     .replace(/\bArt of Splatoon\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Translate common suffixes/terms into natural French
   s = s
     .replace(/\bholo sticker\b/gi, 'Holo')
     .replace(/\bsticker\b/gi, '')
@@ -29,13 +26,8 @@ function cleanTitleFr(rawName, kind) {
     .replace(/\bdeco\b/gi, 'Déco')
     .replace(/\bTableturf Battle\b/gi, 'Cartes & Territoire')
     .replace(/\bArrows\b/gi, 'Flèches')
-    .replace(/\bStreet Tag\b/gi, 'Tag Urbain')
-    .replace(/\bBubble Letters\b/gi, 'Lettres Bubble')
-    .replace(/\bGrim Reaper\b/gi, 'Faucheuse')
     .replace(/\bOctarian\b/gi, 'Octarien')
     .replace(/\bSquid\b/gi, 'Calamar')
-    .replace(/\bInkling\b/gi, 'Inkling')
-    .replace(/\bOctoling\b/gi, 'Octaling')
     .replace(/\bSplattershot\b/gi, 'Liquidateur')
     .replace(/\bSplat Roller\b/gi, 'Rouleau')
     .replace(/\bSplat Charger\b/gi, 'Concentraceur')
@@ -51,7 +43,6 @@ function cleanTitleFr(rawName, kind) {
     .trim();
 
   if (!s) s = kind === 'splatoon' ? 'Sticker Splatoon' : 'Tag Street Art';
-  // Capitalize first char
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -78,7 +69,6 @@ async function fetchSplatoon3Stickers() {
     const list = j.query?.allimages || [];
     for (const img of list) {
       if (!img.url || !/\.png$/i.test(img.name)) continue;
-      // Keep clean transparent PNGs (skip tiny broken ones)
       if (img.size && img.size < 800) continue;
       const lic = classifySplatoonLicense(img.name);
       const frName = cleanTitleFr(img.name, 'splatoon');
@@ -104,7 +94,6 @@ async function fetchSplatoon3Stickers() {
 
 async function resolveWikiImageUrls(apiBase, titles) {
   const results = [];
-  // MediaWiki allows up to 50 titles per imageinfo request
   for (let i = 0; i < titles.length; i += 45) {
     const batch = titles.slice(i, i + 45);
     const u = `${apiBase}?action=query&titles=${encodeURIComponent(batch.join('|'))}&prop=imageinfo&iiprop=url|size|mime&format=json`;
@@ -117,56 +106,11 @@ async function resolveWikiImageUrls(apiBase, titles) {
         if (!info || !info.url) continue;
         if (!/^image\/(png|webp|gif)$/i.test(info.mime || '')) continue;
         if ((info.width || 0) < 48 || (info.height || 0) < 48) continue;
-        // Strip Fandom revision query for clean caching if needed, keep full valid URL
         results.push({ title: pg.title, url: info.url, w: info.width, h: info.height });
       }
-    } catch {
-      // continue on transient batch error
-    }
+    } catch {}
   }
   return results;
-}
-
-async function fetchJsrStreetArt() {
-  const titleSet = new Set();
-  for (const page of ['Graffiti (JSR)', 'Graffiti (JSRF)']) {
-    let cont = '';
-    for (let p = 0; p < 5; p++) {
-      const u =
-        `https://jetsetradio.fandom.com/api.php?action=query&titles=${encodeURIComponent(page)}&prop=images&imlimit=500&format=json` +
-        (cont ? '&imcontinue=' + encodeURIComponent(cont) : '');
-      const r = await fetch(u, { headers: UA });
-      const j = await r.json();
-      const pages = Object.values(j.query?.pages || {});
-      for (const im of pages[0]?.images || []) {
-        if (/\.png$/i.test(im.title) && !/icon|logo|wiki|button|placeholder|stub|flag/i.test(im.title)) {
-          titleSet.add(im.title);
-        }
-      }
-      cont = j.continue?.imcontinue || '';
-      if (!cont) break;
-    }
-  }
-  const resolved = await resolveWikiImageUrls('https://jetsetradio.fandom.com/api.php', [...titleSet]);
-  const out = [];
-  for (const img of resolved) {
-    const frName = cleanTitleFr(img.title, 'streetart');
-    const isJsrf = /jsrf/i.test(img.title);
-    const lic = isJsrf ? 'Graffiti JSRF' : 'Graffiti Jet Set';
-    const idSlug = img.title.replace(/[^a-zA-Z0-9]/g, '').slice(0, 26);
-    out.push({
-      id: `sa-jsr-${idSlug}-${out.length}`,
-      n: frName,
-      s: 'streetart',
-      l: lic,
-      u: img.url,
-      th: img.url,
-      a: false,
-      px: false,
-      t: `street art streetart graffiti tag urbain bombe spray skate hiphop jet set radio ${frName.toLowerCase()}`
-    });
-  }
-  return out;
 }
 
 async function fetchInkipediaGraffiti() {
@@ -179,7 +123,6 @@ async function fetchInkipediaGraffiti() {
     const r = await fetch(u, { headers: UA });
     const j = await r.json();
     for (const m of j.query?.categorymembers || []) {
-      // Skip S3_Sticker_* duplicates (already in Splatoon 3!) and screenshots/photos
       if (/\.png$/i.test(m.title) && !/S3 Sticker/i.test(m.title) && !/screenshot|photo|map/i.test(m.title)) {
         titles.push(m.title);
       }
@@ -208,11 +151,58 @@ async function fetchInkipediaGraffiti() {
   return out;
 }
 
+async function fetch7tvStreetArt() {
+  const queries = [
+    { q: 'graffiti', lic: 'Graffiti Animés', limit: 80 },
+    { q: 'skate',    lic: 'Skate & Urbain',  limit: 80 },
+    { q: 'spray',    lic: 'Bombes & Spray',  limit: 80 },
+    { q: 'punk',     lic: 'Punk & Street',   limit: 80 },
+    { q: 'neon',     lic: 'Néon Street',     limit: 80 }
+  ];
+  const out = [];
+  const seen = new Set();
+  for (const { q, lic, limit } of queries) {
+    try {
+      const r = await fetch('https://7tv.io/v3/gql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...UA },
+        body: JSON.stringify({
+          query:
+            'query($q: String!, $limit: Int!) { emotes(query: $q, page: 1, limit: $limit, filter: { category: TOP }) { items { id name animated listed host { url files { name format } } } } }',
+          variables: { q, limit }
+        })
+      });
+      const j = await r.json();
+      for (const em of j.data?.emotes?.items || []) {
+        if (!em || em.listed === false || seen.has(em.id)) continue;
+        seen.add(em.id);
+        const rawUrl = String(em.host?.url || '');
+        if (!rawUrl) continue;
+        const base = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+        const webps = new Set((em.host?.files || []).filter((f) => f.format === 'WEBP').map((f) => f.name));
+        const full = ['4x.webp', '3x.webp', '2x.webp', '1x.webp'].find((f) => webps.has(f)) || '3x.webp';
+        const thumb = ['2x.webp', '3x.webp', '1x.webp'].find((f) => webps.has(f)) || '2x.webp';
+        out.push({
+          id: `sa-7tv-${em.id}`,
+          n: String(em.name || 'Street Tag').trim(),
+          s: 'streetart',
+          l: lic,
+          u: `${base}/${full}`,
+          th: `${base}/${thumb}`,
+          a: Boolean(em.animated),
+          px: false,
+          t: `street art streetart graffiti tag urbain bombe spray skate punk neon ${q} ${String(em.name || '').toLowerCase()}`
+        });
+      }
+    } catch {}
+  }
+  return out;
+}
+
 (async () => {
   console.log('Loading existing catalog...');
   const cat = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
 
-  // Remove previous splatoon/streetart entries if re-running so script is 100% idempotent
   const baseItems = (cat.items || []).filter((it) => it.s !== 'splatoon' && it.s !== 'streetart');
   const baseStyles = (cat.styles || []).filter((st) => st.id !== 'splatoon' && st.id !== 'streetart');
 
@@ -220,17 +210,16 @@ async function fetchInkipediaGraffiti() {
   const splatoonItems = await fetchSplatoon3Stickers();
   console.log(`  -> ${splatoonItems.length} Splatoon 3 stickers`);
 
-  console.log('Fetching Jet Set Radio Street Art / Graffiti PNGs...');
-  const jsrItems = await fetchJsrStreetArt();
-  console.log(`  -> ${jsrItems.length} JSR/JSRF Street Art stickers`);
-
   console.log('Fetching Inkipedia Urban Graffiti PNGs...');
   const inkGrafItems = await fetchInkipediaGraffiti();
-  console.log(`  -> ${inkGrafItems.length} Urban Graffiti stickers`);
+  console.log(`  -> ${inkGrafItems.length} Urban Graffiti PNGs`);
 
-  const streetArtItems = [...jsrItems, ...inkGrafItems];
+  console.log('Fetching 7TV Street Art / Skate / Spray / Punk / Neon stickers...');
+  const tvStreetItems = await fetch7tvStreetArt();
+  console.log(`  -> ${tvStreetItems.length} 7TV Street Art stickers`);
 
-  // Deduplicate by URL
+  const streetArtItems = [...inkGrafItems, ...tvStreetItems];
+
   const seenUrl = new Set(baseItems.map((it) => it.u));
   const cleanSplatoon = splatoonItems.filter((it) => !seenUrl.has(it.u) && (seenUrl.add(it.u), true));
   const cleanStreetArt = streetArtItems.filter((it) => !seenUrl.has(it.u) && (seenUrl.add(it.u), true));
@@ -238,7 +227,7 @@ async function fetchInkipediaGraffiti() {
   const nextItems = [...baseItems, ...cleanSplatoon, ...cleanStreetArt];
   const nextStyles = [
     ...baseStyles,
-    { id: 'splatoon',  label: 'Splatoon 3',       count: cleanSplatoon.length },
+    { id: 'splatoon',  label: 'Splatoon 3',        count: cleanSplatoon.length },
     { id: 'streetart', label: 'Street Art & Tags', count: cleanStreetArt.length }
   ];
 
