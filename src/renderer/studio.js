@@ -1258,7 +1258,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                       ? `<div class="studio-label" style="margin-top:12px;">Couleur du contour & du néon</div>
                         <div class="swatch-row">
                           ${ACCENTS.map(
-                            (a) => `<button class="swatch-btn ${(draft.color || '').toLowerCase() === a.hex.toLowerCase() ? 'selected' : ''}" data-draft-swatch="${a.hex}" style="--sw:${a.hex}" title="${a.name}"></button>`
+                            (a) => `<button class="swatch ${(draft.color || '').toLowerCase() === a.hex.toLowerCase() ? 'selected' : ''}" data-draft-swatch="${a.hex}" style="background:${a.hex}" title="${a.name}"></button>`
                           ).join('')}
                           <label class="color-field" style="margin-left:auto;"><span>Libre</span><input type="color" class="color-picker" value="${esc(draft.color || '#ff2e97')}" data-act="draft-color-picker" /></label>
                         </div>`
@@ -1430,7 +1430,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                   ? `<div class="studio-label" style="margin-top:12px;">Couleur du contour & du néon</div>
                     <div class="swatch-row">
                       ${ACCENTS.map(
-                        (a) => `<button class="swatch-btn ${(s.color || '').toLowerCase() === a.hex.toLowerCase() ? 'selected' : ''}" data-insp-swatch="${a.hex}" style="--sw:${a.hex}" title="${a.name}"></button>`
+                        (a) => `<button class="swatch ${(s.color || '').toLowerCase() === a.hex.toLowerCase() ? 'selected' : ''}" data-insp-swatch="${a.hex}" style="background:${a.hex}" title="${a.name}"></button>`
                       ).join('')}
                       <label class="color-field" style="margin-left:auto;"><span>Libre</span><input type="color" class="color-picker" value="${esc(s.color || '#ff2e97')}" data-act="insp-color-picker" /></label>
                     </div>`
