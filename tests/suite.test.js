@@ -23,8 +23,8 @@ test.after(() => {
   } catch {}
 });
 
-test('Widget Registry: single source of truth has 10 valid widgets & built-in profiles', () => {
-  assert.equal(WIDGET_REGISTRY.length, 10);
+test('Widget Registry: single source of truth has 9 valid widgets & built-in profiles', () => {
+  assert.equal(WIDGET_REGISTRY.length, 9);
   for (const w of WIDGET_REGISTRY) {
     assert.ok(w.id && w.title);
     assert.ok(w.minW >= 200 && w.minH >= 120);

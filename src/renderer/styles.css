@@ -1525,7 +1525,7 @@ body.studio-mode ::-webkit-scrollbar-thumb:hover { background: rgba(51, 204, 255
   overflow: hidden;
 }
 .media-vinyl-disc.is-spinning {
-  animation: vinyl-spin 11s linear infinite;
+  animation: vinyl-spin var(--vinyl-dur, 10.5s) linear infinite;
   animation-play-state: paused;
 }
 .media-vinyl-disc.is-spinning.is-playing {
@@ -1600,7 +1600,7 @@ body.studio-mode ::-webkit-scrollbar-thumb:hover { background: rgba(51, 204, 255
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
 .media-sleeve-box.is-spinning .media-sleeve-vinyl {
-  animation: vinyl-spin 9s linear infinite;
+  animation: vinyl-spin var(--vinyl-dur, 10.5s) linear infinite;
   animation-play-state: paused;
 }
 .media-sleeve-box.is-spinning.is-playing .media-sleeve-vinyl {
@@ -1739,32 +1739,38 @@ body.studio-mode ::-webkit-scrollbar-thumb:hover { background: rgba(51, 204, 255
   font-weight: 800;
 }
 
-/* === DEDICATED SPINNING VINYL & ALBUM COVER WIDGET === */
-.vinyl-card {
-  position: relative;
-  overflow: hidden;
+/* === UNIFIED VINYL VIEW INSIDE MEDIA WIDGET === */
+.media-card.is-vinyl-layout {
+  padding: 12px !important;
+}
+.media-vinyl-view {
+  flex: 1;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 14px 12px 12px !important;
   text-align: center;
 }
-.vinyl-card > *:not(.media-ambient-bg) {
-  position: relative;
-  z-index: 2;
+.media-player-view {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
-.vinyl-card.is-frameless {
-  background: transparent !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
+.media-card.is-transparent .vinyl-meta {
+  background: rgba(12, 13, 20, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 5px 10px;
 }
-body:not(.editing) .widget-frame:has(.vinyl-card.is-frameless) {
-  background: transparent !important;
-  padding: 0 !important;
-  box-shadow: none !important;
+.media-card.is-transparent .vinyl-controls {
+  background: rgba(12, 13, 20, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 4px 8px;
+  border-radius: 99px;
 }
 .vinyl-top-actions {
   position: absolute !important;

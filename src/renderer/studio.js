@@ -91,8 +91,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     pomodoro:  { icon: '⏱', desc: 'Minuteur Focus 25 min / Pause 5 min' },
     launcher:  { icon: '⚡', desc: 'Raccourcis web & apps en 1 clic' },
     quote:     { icon: '✦', desc: 'Objectif du jour & citation inspirante' },
-    media:     { icon: '♪', desc: 'Lecteur complet : pochette, chrono & contrôles' },
-    vinyl:     { icon: '◉', desc: 'Vinyle & pochette qui tourne + bras de platine' },
+    media:     { icon: '◉', desc: 'Vinyle qui tourne, pochette, chrono & contrôles' },
     countdown: { icon: '◰', desc: 'Comptes à rebours & échéances importantes' }
   };
 
@@ -406,65 +405,67 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const id = reg.id;
     const info = WIDGET_INFO[id] || { icon: '◈', desc: '' };
     const isEnabled = Boolean(state.widgets?.[id]?.enabled);
-    const isTransparent = Boolean(state.widgets?.[id]?.transparent || (id === 'vinyl' && disp.vinyl?.frameless));
+    const isTransparent = Boolean(state.widgets?.[id]?.transparent);
 
     let bodyHtml = '';
 
-    if (id === 'vinyl') {
-      const vin = disp.vinyl || {};
-      const spinOn = vin.spin !== false;
-      bodyHtml = `
-        <div class="toggle-grid">
-          ${chkRow('display.vinyl.spin',             'Faire tourner la pochette', spinOn)}
-          ${chkRow('display.vinyl.showTonearm',      'Bras de platine animé', vin.showTonearm !== false)}
-          ${chkRow('display.vinyl.showProgressRing', 'Anneau de progression circulaire', vin.showProgressRing !== false)}
-          ${chkRow('display.vinyl.showTitle',        'Nom de la musique', vin.showTitle !== false)}
-          ${chkRow('display.vinyl.showArtist',       'Nom de l\'artiste', vin.showArtist !== false)}
-          ${chkRow('display.vinyl.showAlbum',        'Nom de l\'album', Boolean(vin.showAlbum))}
-          ${chkRow('display.vinyl.showControls',     'Contrôles rapides (⏮ ▶ ⏭)', vin.showControls !== false)}
-        </div>
-        ${spinOn ? `
-          <div class="sub-option-block">
-            <div class="studio-label">Vitesse de rotation</div>
-            <div class="pill-row">
-              ${[
-                { id: 'slow',   label: 'Lent (33 tours)' },
-                { id: 'normal', label: 'Normal' },
-                { id: 'fast',   label: 'Rapide (45 tours)' }
-              ].map(
-                (sp) => `<button class="seg-btn ${(vin.spinSpeed || 'normal') === sp.id ? 'selected' : ''}" data-vinyl-speed="${sp.id}">${sp.label}</button>`
-              ).join('')}
-            </div>
-          </div>` : ''}
-      `;
-    } else if (id === 'media') {
+    if (id === 'media') {
       const med = disp.media || {};
+      const layout = med.layout || 'vinyl'; // 'vinyl' | 'player'
+      const isVinyl = layout === 'vinyl';
       const cover = med.coverStyle || 'vinyl';
-      const canSpin = cover === 'vinyl' || cover === 'sleeve';
+      const canSpin = isVinyl || cover === 'vinyl' || cover === 'sleeve';
+      const spinOn = med.spinCover !== false;
+
       bodyHtml = `
-        <div style="margin-bottom:12px;">
-          <div class="studio-label">Style de la pochette d'album</div>
-          <div class="pill-row">
-            ${[
-              { id: 'vinyl',  label: '◉ Vinyle tournant' },
-              { id: 'sleeve', label: '▣ Pochette + Disque' },
-              { id: 'square', label: '▢ Pochette carrée' },
-              { id: 'none',   label: 'Sans pochette' }
-            ].map(
-              (cs) => `<button class="seg-btn ${cover === cs.id ? 'selected' : ''}" data-media-cover="${cs.id}">${cs.label}</button>`
-            ).join('')}
+        <div class="two-col" style="margin-bottom:12px;">
+          <div>
+            <div class="studio-label">Mode d'affichage</div>
+            <div class="pill-row">
+              <button class="seg-btn ${isVinyl ? 'selected' : ''}" data-media-layout="vinyl">◉ Vinyle & Platine</button>
+              <button class="seg-btn ${!isVinyl ? 'selected' : ''}" data-media-layout="player">♪ Lecteur Compact</button>
+            </div>
           </div>
+          ${!isVinyl ? `
+            <div>
+              <div class="studio-label">Style de pochette</div>
+              <div class="pill-row">
+                ${[
+                  { id: 'vinyl',  label: 'Vinyle' },
+                  { id: 'sleeve', label: 'Pochette + Disque' },
+                  { id: 'square', label: 'Carrée' },
+                  { id: 'none',   label: 'Aucune' }
+                ].map(
+                  (cs) => `<button class="seg-btn ${cover === cs.id ? 'selected' : ''}" data-media-cover="${cs.id}">${cs.label}</button>`
+                ).join('')}
+              </div>
+            </div>` : (spinOn ? `
+            <div>
+              <div class="studio-label">Vitesse de rotation</div>
+              <div class="pill-row">
+                ${[
+                  { id: 'slow',   label: '33t (Lent)' },
+                  { id: 'normal', label: 'Normal' },
+                  { id: 'fast',   label: '45t (Rapide)' }
+                ].map(
+                  (sp) => `<button class="seg-btn ${(med.spinSpeed || 'normal') === sp.id ? 'selected' : ''}" data-media-speed="${sp.id}">${sp.label}</button>`
+                ).join('')}
+              </div>
+            </div>` : '<div></div>')}
         </div>
+
         <div class="toggle-grid">
-          ${canSpin ? chkRow('display.media.spinCover', 'Rotation du vinyle', med.spinCover !== false) : ''}
-          ${cover !== 'none' && !isTransparent ? chkRow('display.media.showAmbientBg', 'Fond ambiant flouté (album)', med.showAmbientBg !== false) : ''}
-          ${chkRow('display.media.showTitle',     'Nom de la musique', med.showTitle !== false)}
-          ${chkRow('display.media.showArtist',    'Nom de l\'artiste', med.showArtist !== false)}
-          ${chkRow('display.media.showAlbum',     'Nom de l\'album', med.showAlbum !== false)}
-          ${chkRow('display.media.showProgress',  'Barre de progression & chrono', med.showProgress !== false)}
-          ${chkRow('display.media.showEqualizer', 'Égaliseur audio animé', med.showEqualizer !== false)}
-          ${chkRow('display.media.showControls',  'Boutons ⏮ ▶ ⏭', med.showControls !== false)}
-          ${chkRow('display.media.showSource',    'Badge lecteur (Spotify…)', med.showSource !== false)}
+          ${canSpin ? chkRow('display.media.spinCover', 'Faire tourner la pochette', spinOn) : ''}
+          ${isVinyl ? chkRow('display.media.showTonearm', 'Bras de platine animé', med.showTonearm !== false) : ''}
+          ${isVinyl ? chkRow('display.media.showProgressRing', 'Anneau de progression circulaire', med.showProgressRing !== false) : ''}
+          ${!isVinyl ? chkRow('display.media.showProgress', 'Barre de progression & chrono', med.showProgress !== false) : ''}
+          ${!isVinyl ? chkRow('display.media.showEqualizer', 'Égaliseur audio animé', med.showEqualizer !== false) : ''}
+          ${!isVinyl ? chkRow('display.media.showSource', 'Badge lecteur (Spotify…)', med.showSource !== false) : ''}
+          ${(isVinyl || cover !== 'none') && !isTransparent ? chkRow('display.media.showAmbientBg', 'Fond ambiant flouté (album)', med.showAmbientBg !== false) : ''}
+          ${chkRow('display.media.showTitle',    'Nom de la musique', med.showTitle !== false)}
+          ${chkRow('display.media.showArtist',   'Nom de l\'artiste', med.showArtist !== false)}
+          ${chkRow('display.media.showAlbum',    'Nom de l\'album', Boolean(med.showAlbum))}
+          ${chkRow('display.media.showControls', 'Contrôles (⏮ ▶ ⏭)', med.showControls !== false)}
         </div>
       `;
     } else if (id === 'clock') {
@@ -574,7 +575,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         <div class="widget-toggle-grid">
           ${regList.map((w) => {
             const on = Boolean(state.widgets?.[w.id]?.enabled);
-            const trans = Boolean(state.widgets?.[w.id]?.transparent || (w.id === 'vinyl' && disp.vinyl?.frameless));
+            const trans = Boolean(state.widgets?.[w.id]?.transparent);
             const selected = selectedWidgetId === w.id;
             const info = WIDGET_INFO[w.id] || { icon: '◈', desc: '' };
             return `
@@ -1412,11 +1413,23 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const lCols = e.target.closest('[data-launcher-cols]');
     if (lCols) { state = await api.updateConfig({ display: { launcher: { cols: Number(lCols.dataset.launcherCols) } } }); render(); return; }
 
+    const mLay = e.target.closest('[data-media-layout]');
+    if (mLay) {
+      const nextLayout = mLay.dataset.mediaLayout;
+      const dims = nextLayout === 'vinyl' ? { width: 264, height: 300 } : { width: 356, height: 214 };
+      state = await api.updateConfig({
+        display: { media: { layout: nextLayout } },
+        widgets: { media: dims }
+      });
+      render();
+      return;
+    }
+
     const mCov = e.target.closest('[data-media-cover]');
     if (mCov) { state = await api.updateConfig({ display: { media: { coverStyle: mCov.dataset.mediaCover } } }); render(); return; }
 
-    const vSpd = e.target.closest('[data-vinyl-speed]');
-    if (vSpd) { state = await api.updateConfig({ display: { vinyl: { spinSpeed: vSpd.dataset.vinylSpeed } } }); render(); return; }
+    const mSpd = e.target.closest('[data-media-speed]');
+    if (mSpd) { state = await api.updateConfig({ display: { media: { spinSpeed: mSpd.dataset.mediaSpeed } } }); render(); return; }
 
     const accBtn = e.target.closest('[data-accent]');
     if (accBtn) { state = await api.updateConfig({ appearance: { accent: accBtn.dataset.accent } }); render(); return; }
@@ -1701,11 +1714,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       } else if (parts[0] === 'widgetProp') {
         const wid = parts[1];
         const prop = parts[2];
-        const patch = { widgets: { [wid]: { [prop]: el.checked } } };
-        if (wid === 'vinyl' && prop === 'transparent') {
-          patch.display = { vinyl: { frameless: el.checked } };
-        }
-        state = await api.updateConfig(patch);
+        state = await api.updateConfig({ widgets: { [wid]: { [prop]: el.checked } } });
       } else if (parts[0] === 'display') {
         const patch = { display: { [parts[1]]: { [parts[2]]: el.checked } } };
         if (el.checked && state.widgets?.[parts[1]] && !state.widgets[parts[1]].enabled) {

@@ -108,9 +108,7 @@ const liveUpdaters = [];
 
 function isWidgetTransparent(cfg, widgetId) {
   if (!cfg || !widgetId) return false;
-  if (cfg.widgets?.[widgetId]?.transparent) return true;
-  if (widgetId === 'vinyl' && cfg.display?.vinyl?.frameless) return true;
-  return false;
+  return Boolean(cfg.widgets?.[widgetId]?.transparent);
 }
 
 function applyTransparentClasses(cfg) {
@@ -1110,65 +1108,132 @@ function formatMediaTime(sec) {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-/* ================= MEDIA / SPOTIFY WIDGET ================= */
+/* ================= UNIFIED MUSIC / SPOTIFY & VINYL WIDGET ================= */
 function mountMediaWidget(container) {
+  const RING_R = 72;
+  const RING_CIRC = +(2 * Math.PI * RING_R).toFixed(2);
+
   container.innerHTML = `
     <div class="widget-frame">
       <section class="widget-card media-card" data-widget="media">
         <div class="media-ambient-bg" data-role="media-ambient"></div>
         ${editBannerHtml()}
-        <div class="widget-header">
-          <div class="widget-title"><span class="status-dot"></span>Lecteur Média</div>
-          <div class="widget-actions">
-            <span class="media-badge" data-role="media-src">Spotify</span>
-            <button class="icon-btn" data-action="media-refresh" title="Actualiser">${ICONS.refresh}</button>
+
+        <!-- MODE 1: VINYLE & PLATINE -->
+        <div class="media-vinyl-view hidden" data-role="view-vinyl">
+          <div class="vinyl-top-actions">
             ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
           </div>
-        </div>
-        <div class="media-body">
-          <div class="media-art-slot" data-role="media-art" data-action="media-play" title="Cliquer pour Lecture / Pause">
-            <div class="media-vinyl-disc" data-role="media-disc">
-              <img class="media-art-img hidden" data-role="media-img" alt="" />
-              <div class="media-art-fallback" data-role="media-fallback">♪</div>
-              <span class="media-spindle"></span>
+          <div class="vinyl-stage">
+            <div class="vinyl-platter-wrap" data-action="media-play" title="Cliquer pour Lecture / Pause">
+              <svg class="vinyl-progress-svg" viewBox="0 0 156 156" data-role="vinyl-ring-svg">
+                <circle cx="78" cy="78" r="${RING_R}" class="vinyl-ring-bg" />
+                <circle cx="78" cy="78" r="${RING_R}" class="vinyl-ring-fg" data-role="vinyl-ring-fg"
+                  stroke-dasharray="${RING_CIRC}" stroke-dashoffset="${RING_CIRC}" />
+              </svg>
+              <div class="vinyl-record" data-role="vinyl-record">
+                <div class="vinyl-grooves"></div>
+                <div class="vinyl-label">
+                  <img class="vinyl-cover-img hidden" data-role="vinyl-img" alt="" />
+                  <div class="vinyl-cover-fallback" data-role="vinyl-fallback">♪</div>
+                </div>
+                <span class="vinyl-hole"></span>
+              </div>
+              <div class="vinyl-shine"></div>
             </div>
-            <div class="media-sleeve-box hidden" data-role="media-sleeve">
-              <div class="media-sleeve-vinyl"><span class="media-spindle small"></span></div>
-              <div class="media-sleeve-cover">
-                <img class="media-art-img hidden" data-role="media-sleeve-img" alt="" />
-                <div class="media-art-fallback" data-role="media-sleeve-fallback">♪</div>
+            <svg class="vinyl-tonearm" viewBox="0 0 60 110" data-role="vinyl-arm" aria-hidden="true">
+              <circle cx="44" cy="18" r="10" fill="#23263a" stroke="rgba(255,255,255,0.22)" stroke-width="2" />
+              <circle cx="44" cy="18" r="4" fill="#94a3b8" />
+              <path d="M44 18 L40 66 L26 88" fill="none" stroke="#cbd5e1" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+              <rect x="19" y="84" width="10" height="16" rx="2.5" transform="rotate(28 24 92)" fill="#33ccff" stroke="#0f111c" stroke-width="1.2" />
+            </svg>
+          </div>
+          <div class="vinyl-meta" data-role="vinyl-meta">
+            <div class="vinyl-title" data-role="vinyl-title">Aucune lecture</div>
+            <div class="vinyl-artist" data-role="vinyl-artist">Lance Spotify ou un média</div>
+            <div class="vinyl-album hidden" data-role="vinyl-album"></div>
+          </div>
+          <div class="vinyl-controls" data-role="vinyl-controls">
+            <button class="vinyl-btn" data-action="media-prev" title="Précédent">⏮</button>
+            <button class="vinyl-btn primary" data-action="media-play" data-role="vinyl-play-btn" title="Lecture / Pause">▶</button>
+            <button class="vinyl-btn" data-action="media-next" title="Suivant">⏭</button>
+          </div>
+        </div>
+
+        <!-- MODE 2: LECTEUR COMPACT -->
+        <div class="media-player-view" data-role="view-player">
+          <div class="widget-header">
+            <div class="widget-title"><span class="status-dot"></span>Musique</div>
+            <div class="widget-actions">
+              <span class="media-badge" data-role="media-src">Spotify</span>
+              <button class="icon-btn" data-action="media-refresh" title="Actualiser">${ICONS.refresh}</button>
+              ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+            </div>
+          </div>
+          <div class="media-body">
+            <div class="media-art-slot" data-role="media-art" data-action="media-play" title="Cliquer pour Lecture / Pause">
+              <div class="media-vinyl-disc" data-role="media-disc">
+                <img class="media-art-img hidden" data-role="media-img" alt="" />
+                <div class="media-art-fallback" data-role="media-fallback">♪</div>
+                <span class="media-spindle"></span>
+              </div>
+              <div class="media-sleeve-box hidden" data-role="media-sleeve">
+                <div class="media-sleeve-vinyl"><span class="media-spindle small"></span></div>
+                <div class="media-sleeve-cover">
+                  <img class="media-art-img hidden" data-role="media-sleeve-img" alt="" />
+                  <div class="media-art-fallback" data-role="media-sleeve-fallback">♪</div>
+                </div>
               </div>
             </div>
+            <div class="media-info">
+              <div class="media-title" data-role="media-title">Aucune lecture</div>
+              <div class="media-artist" data-role="media-artist">Lance Spotify ou YouTube</div>
+              <div class="media-album hidden" data-role="media-album"></div>
+            </div>
+            <div class="media-eq" data-role="media-eq">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
           </div>
-          <div class="media-info">
-            <div class="media-title" data-role="media-title">Aucune lecture</div>
-            <div class="media-artist" data-role="media-artist">Lance Spotify ou YouTube</div>
-            <div class="media-album hidden" data-role="media-album"></div>
+          <div class="media-progress-wrap hidden" data-role="media-prog-wrap">
+            <div class="media-progress-track">
+              <div class="media-progress-fill" data-role="media-prog-fill" style="width:0%"></div>
+            </div>
+            <div class="media-progress-times">
+              <span data-role="media-pos">0:00</span>
+              <span data-role="media-dur">0:00</span>
+            </div>
           </div>
-          <div class="media-eq" data-role="media-eq">
-            <span></span><span></span><span></span><span></span><span></span>
+          <div class="media-controls" data-role="media-controls">
+            <button class="media-btn" data-action="media-prev" title="Précédent">⏮</button>
+            <button class="media-btn primary" data-action="media-play" data-role="media-play-btn" title="Lecture / Pause">▶</button>
+            <button class="media-btn" data-action="media-next" title="Suivant">⏭</button>
           </div>
-        </div>
-        <div class="media-progress-wrap hidden" data-role="media-prog-wrap">
-          <div class="media-progress-track">
-            <div class="media-progress-fill" data-role="media-prog-fill" style="width:0%"></div>
-          </div>
-          <div class="media-progress-times">
-            <span data-role="media-pos">0:00</span>
-            <span data-role="media-dur">0:00</span>
-          </div>
-        </div>
-        <div class="media-controls" data-role="media-controls">
-          <button class="media-btn" data-action="media-prev" title="Précédent">⏮</button>
-          <button class="media-btn primary" data-action="media-play" data-role="media-play-btn" title="Lecture / Pause">▶</button>
-          <button class="media-btn" data-action="media-next" title="Suivant">⏭</button>
         </div>
       </section>
     </div>
   `;
 
   bindCommonEditActions(container);
+  const cardEl = container.querySelector('.media-card');
   const ambientEl = container.querySelector('[data-role="media-ambient"]');
+  const viewVinyl = container.querySelector('[data-role="view-vinyl"]');
+  const viewPlayer = container.querySelector('[data-role="view-player"]');
+
+  // Vinyl view elements
+  const recordEl = container.querySelector('[data-role="vinyl-record"]');
+  const vImgEl = container.querySelector('[data-role="vinyl-img"]');
+  const vFbEl = container.querySelector('[data-role="vinyl-fallback"]');
+  const armEl = container.querySelector('[data-role="vinyl-arm"]');
+  const ringSvg = container.querySelector('[data-role="vinyl-ring-svg"]');
+  const ringFg = container.querySelector('[data-role="vinyl-ring-fg"]');
+  const vMetaEl = container.querySelector('[data-role="vinyl-meta"]');
+  const vTitleEl = container.querySelector('[data-role="vinyl-title"]');
+  const vArtistEl = container.querySelector('[data-role="vinyl-artist"]');
+  const vAlbumEl = container.querySelector('[data-role="vinyl-album"]');
+  const vCtrlEl = container.querySelector('[data-role="vinyl-controls"]');
+  const vPlayBtn = container.querySelector('[data-role="vinyl-play-btn"]');
+
+  // Compact player elements
   const artSlot = container.querySelector('[data-role="media-art"]');
   const discEl = container.querySelector('[data-role="media-disc"]');
   const imgEl = container.querySelector('[data-role="media-img"]');
@@ -1193,20 +1258,39 @@ function mountMediaWidget(container) {
   let localPos = 0;
   let lastTickAt = Date.now();
 
+  const updateProgressUi = () => {
+    const d = state.display?.media || {};
+    const isVinyl = (d.layout || 'vinyl') === 'vinyl';
+    if (isVinyl) {
+      const showRing = d.showProgressRing !== false && lastInfo && lastInfo.duration > 0;
+      ringSvg.classList.toggle('hidden', !showRing);
+      if (showRing) {
+        const pct = Math.max(0, Math.min(1, localPos / lastInfo.duration));
+        ringFg.style.strokeDashoffset = (RING_CIRC * (1 - pct)).toFixed(2);
+      }
+    } else {
+      const showProg = d.showProgress !== false && lastInfo && lastInfo.duration > 0;
+      progWrap.classList.toggle('hidden', !showProg);
+      if (showProg) {
+        const pct = Math.max(0, Math.min(100, (localPos / lastInfo.duration) * 100));
+        progFill.style.width = `${pct.toFixed(1)}%`;
+        posEl.textContent = formatMediaTime(localPos);
+        durEl.textContent = formatMediaTime(lastInfo.duration);
+      }
+    }
+  };
+
   const applyView = () => {
     const d = state.display?.media || {};
     const info = lastInfo || { title: 'Aucune lecture', artist: 'Lance Spotify ou YouTube', album: '', source: '', playing: false, position: 0, duration: 0, artworkUrl: '' };
-    const style = d.coverStyle || 'vinyl'; // 'vinyl' | 'sleeve' | 'square' | 'none'
+    const isVinyl = (d.layout || 'vinyl') === 'vinyl';
+    const isTrans = isWidgetTransparent(state, 'media');
     const spin = d.spinCover !== false;
+    const speedDur = d.spinSpeed === 'slow' ? '18s' : d.spinSpeed === 'fast' ? '5.5s' : '10.5s';
 
-    artSlot.classList.toggle('hidden', style === 'none');
-    discEl.classList.toggle('hidden', style === 'sleeve' || style === 'none');
-    sleeveEl.classList.toggle('hidden', style !== 'sleeve');
-    discEl.classList.toggle('is-square', style === 'square');
-    discEl.classList.toggle('is-spinning', style === 'vinyl' && spin);
-    discEl.classList.toggle('is-playing', Boolean(info.playing));
-    sleeveEl.classList.toggle('is-spinning', style === 'sleeve' && spin);
-    sleeveEl.classList.toggle('is-playing', Boolean(info.playing));
+    cardEl.classList.toggle('is-vinyl-layout', isVinyl);
+    viewVinyl.classList.toggle('hidden', !isVinyl);
+    viewPlayer.classList.toggle('hidden', isVinyl);
 
     const hasArt = Boolean(info.artworkUrl);
     if (info.artworkUrl !== lastArtUrl) {
@@ -1214,44 +1298,77 @@ function mountMediaWidget(container) {
       if (hasArt) {
         imgEl.src = lastArtUrl;
         sleeveImg.src = lastArtUrl;
+        vImgEl.src = lastArtUrl;
         ambientEl.style.backgroundImage = `url("${lastArtUrl.replace(/"/g, '\\"')}")`;
       } else {
         imgEl.removeAttribute('src');
         sleeveImg.removeAttribute('src');
+        vImgEl.removeAttribute('src');
         ambientEl.style.backgroundImage = '';
       }
     }
-    imgEl.classList.toggle('hidden', !hasArt);
-    fbEl.classList.toggle('hidden', hasArt);
-    sleeveImg.classList.toggle('hidden', !hasArt);
-    sleeveFb.classList.toggle('hidden', hasArt);
-    const isTrans = isWidgetTransparent(state, 'media');
     ambientEl.classList.toggle('hidden', isTrans || d.showAmbientBg === false || !hasArt);
 
-    titleEl.textContent = info.title || 'Aucune lecture';
-    artistEl.textContent = info.artist || '';
-    albumEl.textContent = info.album || '';
-    titleEl.classList.toggle('hidden', d.showTitle === false);
-    artistEl.classList.toggle('hidden', d.showArtist === false || !info.artist);
-    albumEl.classList.toggle('hidden', d.showAlbum === false || !info.album);
+    const showT = d.showTitle !== false;
+    const showA = d.showArtist !== false && Boolean(info.artist);
+    const showAlb = Boolean(d.showAlbum) && Boolean(info.album);
 
-    srcEl.textContent = info.source || 'Média';
-    srcEl.classList.toggle('hidden', d.showSource === false || !info.source);
+    if (isVinyl) {
+      recordEl.style.setProperty('--vinyl-dur', speedDur);
+      recordEl.classList.toggle('is-spinning', spin);
+      recordEl.classList.toggle('is-playing', Boolean(info.playing));
+      armEl.classList.toggle('hidden', d.showTonearm === false);
+      armEl.classList.toggle('is-playing', Boolean(info.playing));
 
-    eqEl.classList.toggle('hidden', d.showEqualizer === false);
-    eqEl.classList.toggle('is-playing', Boolean(info.playing));
+      vImgEl.classList.toggle('hidden', !hasArt);
+      vFbEl.classList.toggle('hidden', hasArt);
 
-    ctrlEl.classList.toggle('hidden', d.showControls === false);
-    playBtn.textContent = info.playing ? '⏸' : '▶';
+      vTitleEl.textContent = info.title || 'Aucune lecture';
+      vArtistEl.textContent = info.artist || '';
+      vAlbumEl.textContent = info.album || '';
+      vTitleEl.classList.toggle('hidden', !showT);
+      vArtistEl.classList.toggle('hidden', !showA);
+      vAlbumEl.classList.toggle('hidden', !showAlb);
+      vMetaEl.classList.toggle('hidden', !showT && !showA && !showAlb);
 
-    const showProg = d.showProgress !== false && info.duration > 0;
-    progWrap.classList.toggle('hidden', !showProg);
-    if (showProg) {
-      const pct = Math.max(0, Math.min(100, (localPos / info.duration) * 100));
-      progFill.style.width = `${pct.toFixed(1)}%`;
-      posEl.textContent = formatMediaTime(localPos);
-      durEl.textContent = formatMediaTime(info.duration);
+      vCtrlEl.classList.toggle('hidden', d.showControls === false);
+      vPlayBtn.textContent = info.playing ? '⏸' : '▶';
+    } else {
+      const style = d.coverStyle || 'vinyl';
+      artSlot.classList.toggle('hidden', style === 'none');
+      discEl.classList.toggle('hidden', style === 'sleeve' || style === 'none');
+      sleeveEl.classList.toggle('hidden', style !== 'sleeve');
+      discEl.style.setProperty('--vinyl-dur', speedDur);
+      sleeveEl.style.setProperty('--vinyl-dur', speedDur);
+      discEl.classList.toggle('is-square', style === 'square');
+      discEl.classList.toggle('is-spinning', style === 'vinyl' && spin);
+      discEl.classList.toggle('is-playing', Boolean(info.playing));
+      sleeveEl.classList.toggle('is-spinning', style === 'sleeve' && spin);
+      sleeveEl.classList.toggle('is-playing', Boolean(info.playing));
+
+      imgEl.classList.toggle('hidden', !hasArt);
+      fbEl.classList.toggle('hidden', hasArt);
+      sleeveImg.classList.toggle('hidden', !hasArt);
+      sleeveFb.classList.toggle('hidden', hasArt);
+
+      titleEl.textContent = info.title || 'Aucune lecture';
+      artistEl.textContent = info.artist || '';
+      albumEl.textContent = info.album || '';
+      titleEl.classList.toggle('hidden', !showT);
+      artistEl.classList.toggle('hidden', !showA);
+      albumEl.classList.toggle('hidden', !showAlb);
+
+      srcEl.textContent = info.source || 'Média';
+      srcEl.classList.toggle('hidden', d.showSource === false || !info.source);
+
+      eqEl.classList.toggle('hidden', d.showEqualizer === false);
+      eqEl.classList.toggle('is-playing', Boolean(info.playing));
+
+      ctrlEl.classList.toggle('hidden', d.showControls === false);
+      playBtn.textContent = info.playing ? '⏸' : '▶';
     }
+
+    updateProgressUi();
   };
 
   const loadMedia = async (force = false) => {
@@ -1271,12 +1388,7 @@ function mountMediaWidget(container) {
     const now = Date.now();
     localPos = Math.min(lastInfo.duration, localPos + (now - lastTickAt) / 1000);
     lastTickAt = now;
-    const d = state.display?.media || {};
-    if (d.showProgress !== false) {
-      const pct = Math.max(0, Math.min(100, (localPos / lastInfo.duration) * 100));
-      progFill.style.width = `${pct.toFixed(1)}%`;
-      posEl.textContent = formatMediaTime(localPos);
-    }
+    updateProgressUi();
   }, 1000);
 
   container.addEventListener('click', async (e) => {
@@ -1296,172 +1408,6 @@ function mountMediaWidget(container) {
       loadMedia(true);
     } else if (act === 'close') {
       api.hideWidget('media');
-    }
-  });
-}
-
-/* ================= VINYL & SPINNING ALBUM COVER WIDGET ================= */
-function mountVinylWidget(container) {
-  const RING_R = 72;
-  const RING_CIRC = +(2 * Math.PI * RING_R).toFixed(2);
-
-  container.innerHTML = `
-    <div class="widget-frame">
-      <section class="widget-card vinyl-card" data-widget="vinyl">
-        <div class="media-ambient-bg vinyl-ambient" data-role="vinyl-ambient"></div>
-        ${editBannerHtml()}
-        <div class="vinyl-top-actions">
-          ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
-        </div>
-        <div class="vinyl-stage">
-          <div class="vinyl-platter-wrap" data-action="vinyl-play" title="Cliquer pour Lecture / Pause">
-            <svg class="vinyl-progress-svg" viewBox="0 0 156 156" data-role="vinyl-ring-svg">
-              <circle cx="78" cy="78" r="${RING_R}" class="vinyl-ring-bg" />
-              <circle cx="78" cy="78" r="${RING_R}" class="vinyl-ring-fg" data-role="vinyl-ring-fg"
-                stroke-dasharray="${RING_CIRC}" stroke-dashoffset="${RING_CIRC}" />
-            </svg>
-            <div class="vinyl-record" data-role="vinyl-record">
-              <div class="vinyl-grooves"></div>
-              <div class="vinyl-label">
-                <img class="vinyl-cover-img hidden" data-role="vinyl-img" alt="" />
-                <div class="vinyl-cover-fallback" data-role="vinyl-fallback">♪</div>
-              </div>
-              <span class="vinyl-hole"></span>
-            </div>
-            <div class="vinyl-shine"></div>
-          </div>
-          <svg class="vinyl-tonearm" viewBox="0 0 60 110" data-role="vinyl-arm" aria-hidden="true">
-            <circle cx="44" cy="18" r="10" fill="#23263a" stroke="rgba(255,255,255,0.22)" stroke-width="2" />
-            <circle cx="44" cy="18" r="4" fill="#94a3b8" />
-            <path d="M44 18 L40 66 L26 88" fill="none" stroke="#cbd5e1" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
-            <rect x="19" y="84" width="10" height="16" rx="2.5" transform="rotate(28 24 92)" fill="#33ccff" stroke="#0f111c" stroke-width="1.2" />
-          </svg>
-        </div>
-        <div class="vinyl-meta" data-role="vinyl-meta">
-          <div class="vinyl-title" data-role="vinyl-title">Aucune lecture</div>
-          <div class="vinyl-artist" data-role="vinyl-artist">Lance Spotify ou un média</div>
-          <div class="vinyl-album hidden" data-role="vinyl-album"></div>
-        </div>
-        <div class="vinyl-controls" data-role="vinyl-controls">
-          <button class="vinyl-btn" data-action="vinyl-prev" title="Précédent">⏮</button>
-          <button class="vinyl-btn primary" data-action="vinyl-play" data-role="vinyl-play-btn" title="Lecture / Pause">▶</button>
-          <button class="vinyl-btn" data-action="vinyl-next" title="Suivant">⏭</button>
-        </div>
-      </section>
-    </div>
-  `;
-
-  bindCommonEditActions(container);
-  const cardEl = container.querySelector('.vinyl-card');
-  const ambientEl = container.querySelector('[data-role="vinyl-ambient"]');
-  const recordEl = container.querySelector('[data-role="vinyl-record"]');
-  const imgEl = container.querySelector('[data-role="vinyl-img"]');
-  const fbEl = container.querySelector('[data-role="vinyl-fallback"]');
-  const armEl = container.querySelector('[data-role="vinyl-arm"]');
-  const ringSvg = container.querySelector('[data-role="vinyl-ring-svg"]');
-  const ringFg = container.querySelector('[data-role="vinyl-ring-fg"]');
-  const metaEl = container.querySelector('[data-role="vinyl-meta"]');
-  const titleEl = container.querySelector('[data-role="vinyl-title"]');
-  const artistEl = container.querySelector('[data-role="vinyl-artist"]');
-  const albumEl = container.querySelector('[data-role="vinyl-album"]');
-  const ctrlEl = container.querySelector('[data-role="vinyl-controls"]');
-  const playBtn = container.querySelector('[data-role="vinyl-play-btn"]');
-
-  let lastInfo = null;
-  let lastArtUrl = '';
-  let localPos = 0;
-  let lastTickAt = Date.now();
-
-  const updateRing = () => {
-    const d = state.display?.vinyl || {};
-    const showRing = d.showProgressRing !== false && lastInfo && lastInfo.duration > 0;
-    ringSvg.classList.toggle('hidden', !showRing);
-    if (showRing) {
-      const pct = Math.max(0, Math.min(1, localPos / lastInfo.duration));
-      ringFg.style.strokeDashoffset = (RING_CIRC * (1 - pct)).toFixed(2);
-    }
-  };
-
-  const applyView = () => {
-    const d = state.display?.vinyl || {};
-    const info = lastInfo || { title: 'Aucune lecture', artist: 'Lance Spotify ou un média', album: '', playing: false, position: 0, duration: 0, artworkUrl: '' };
-
-    const isFrameless = isWidgetTransparent(state, 'vinyl');
-    cardEl.classList.toggle('is-frameless', isFrameless);
-    const speedDur = d.spinSpeed === 'slow' ? '18s' : d.spinSpeed === 'fast' ? '5.5s' : '10.5s';
-    recordEl.style.setProperty('--vinyl-dur', speedDur);
-    recordEl.classList.toggle('is-spinning', d.spin !== false);
-    recordEl.classList.toggle('is-playing', Boolean(info.playing));
-
-    armEl.classList.toggle('hidden', d.showTonearm === false);
-    armEl.classList.toggle('is-playing', Boolean(info.playing));
-
-    const hasArt = Boolean(info.artworkUrl);
-    if (info.artworkUrl !== lastArtUrl) {
-      lastArtUrl = info.artworkUrl || '';
-      if (hasArt) {
-        imgEl.src = lastArtUrl;
-        ambientEl.style.backgroundImage = `url("${lastArtUrl.replace(/"/g, '\\"')}")`;
-      } else {
-        imgEl.removeAttribute('src');
-        ambientEl.style.backgroundImage = '';
-      }
-    }
-    imgEl.classList.toggle('hidden', !hasArt);
-    fbEl.classList.toggle('hidden', hasArt);
-    ambientEl.classList.toggle('hidden', isFrameless || !hasArt);
-
-    const showT = d.showTitle !== false;
-    const showA = d.showArtist !== false && Boolean(info.artist);
-    const showAlb = Boolean(d.showAlbum) && Boolean(info.album);
-    titleEl.textContent = info.title || 'Aucune lecture';
-    artistEl.textContent = info.artist || '';
-    albumEl.textContent = info.album || '';
-    titleEl.classList.toggle('hidden', !showT);
-    artistEl.classList.toggle('hidden', !showA);
-    albumEl.classList.toggle('hidden', !showAlb);
-    metaEl.classList.toggle('hidden', !showT && !showA && !showAlb);
-
-    ctrlEl.classList.toggle('hidden', d.showControls === false);
-    playBtn.textContent = info.playing ? '⏸' : '▶';
-    updateRing();
-  };
-
-  const loadMedia = async (force = false) => {
-    const info = await api.getMedia(force);
-    if (!info) return;
-    lastInfo = info;
-    localPos = Number(info.position || 0);
-    lastTickAt = Date.now();
-    applyView();
-  };
-
-  loadMedia(true);
-  liveUpdaters.push(applyView);
-  setInterval(() => loadMedia(false), 3000);
-  setInterval(() => {
-    if (!lastInfo || !lastInfo.playing || !lastInfo.duration) return;
-    const now = Date.now();
-    localPos = Math.min(lastInfo.duration, localPos + (now - lastTickAt) / 1000);
-    lastTickAt = now;
-    updateRing();
-  }, 1000);
-
-  container.addEventListener('click', async (e) => {
-    const btn = e.target.closest('[data-action]');
-    if (!btn) return;
-    const act = btn.dataset.action;
-    if (act === 'vinyl-play') {
-      await api.controlMedia('play-pause');
-      setTimeout(() => loadMedia(true), 420);
-    } else if (act === 'vinyl-next') {
-      await api.controlMedia('next');
-      setTimeout(() => loadMedia(true), 520);
-    } else if (act === 'vinyl-prev') {
-      await api.controlMedia('prev');
-      setTimeout(() => loadMedia(true), 520);
-    } else if (act === 'close') {
-      api.hideWidget('vinyl');
     }
   });
 }
@@ -1698,7 +1644,6 @@ async function init() {
     launcher: mountLauncherWidget,
     quote: mountQuoteWidget,
     media: mountMediaWidget,
-    vinyl: mountVinylWidget,
     countdown: mountCountdownWidget
   };
 

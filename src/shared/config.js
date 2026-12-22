@@ -93,27 +93,20 @@ const DEFAULT_CONFIG = {
       showQuote: true
     },
     media: {
-      coverStyle: 'vinyl',    // 'vinyl' | 'sleeve' | 'square' | 'none'
-      spinCover: true,        // Fait tourner la pochette / le vinyle en lecture
+      layout: 'vinyl',        // 'vinyl' (Platine & Vinyle) | 'player' (Lecteur compact)
+      coverStyle: 'vinyl',    // (mode player) 'vinyl' | 'sleeve' | 'square' | 'none'
+      spinCover: true,        // Faire tourner la pochette / le vinyle en lecture
+      spinSpeed: 'normal',    // 'slow' | 'normal' | 'fast'
+      showTonearm: true,      // (mode vinyl) Bras de platine qui se pose en lecture
+      showProgressRing: true, // (mode vinyl) Anneau circulaire de progression
       showTitle: true,        // Nom de la musique
       showArtist: true,       // Nom de l'artiste
-      showAlbum: true,        // Nom de l'album
-      showProgress: true,     // Barre de progression + chrono réel
-      showEqualizer: true,    // Égaliseur audio animé
+      showAlbum: false,       // Nom de l'album
+      showProgress: true,     // (mode player) Barre de progression + chrono réel
+      showEqualizer: true,    // (mode player) Égaliseur audio animé
       showControls: true,     // Contrôles Précédent / Play / Suivant
       showSource: true,       // Badge Spotify / YouTube / etc.
       showAmbientBg: true     // Fond ambiant flouté aux couleurs de l'album
-    },
-    vinyl: {
-      spin: true,             // Rotation du disque vinyle
-      spinSpeed: 'normal',    // 'slow' | 'normal' | 'fast'
-      showTonearm: true,      // Bras de platine qui se pose en lecture
-      showProgressRing: true, // Anneau circulaire de progression autour du disque
-      showTitle: true,        // Nom de la musique sous le disque
-      showArtist: true,       // Nom de l'artiste
-      showAlbum: false,       // Nom de l'album (optionnel)
-      showControls: true,     // Mini contrôles Précédent / Play / Suivant
-      frameless: false        // Mode flottant transparent sans carte
     }
   },
   widgets: structuredClone(DEFAULT_WIDGETS),
