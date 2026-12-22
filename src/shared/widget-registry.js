@@ -21,8 +21,9 @@
     { id: 'pomodoro',  title: 'Focus & Pomodoro',        minW: 230, minH: 185, enabled: false, x: 820,  y: 44,  width: 310, height: 245 },
     { id: 'launcher',  title: 'Raccourcis Rapides',      minW: 230, minH: 150, enabled: false, x: 820,  y: 300, width: 332, height: 205 },
     { id: 'quote',     title: 'Objectif & Inspiration',  minW: 230, minH: 145, enabled: false, x: 820,  y: 516, width: 340, height: 190 },
-    { id: 'media',     title: 'Lecteur Média / Spotify', minW: 240, minH: 135, enabled: false, x: 370,  y: 266, width: 332, height: 168 },
-    { id: 'countdown', title: 'Deadlines & Compteur',    minW: 230, minH: 145, enabled: false, x: 370,  y: 448, width: 332, height: 190 }
+    { id: 'media',     title: 'Lecteur Média / Spotify', minW: 250, minH: 145, enabled: false, x: 370,  y: 266, width: 348, height: 204 },
+    { id: 'vinyl',     title: 'Vinyle & Pochette',       minW: 200, minH: 200, enabled: false, x: 740,  y: 266, width: 248, height: 288 },
+    { id: 'countdown', title: 'Deadlines & Compteur',    minW: 230, minH: 145, enabled: false, x: 370,  y: 486, width: 332, height: 190 }
   ];
 
   const WIDGET_META = {};
@@ -47,7 +48,7 @@
       builtin: true,
       appearance: { style: 'arcane', shape: 'rounded', borderMode: 'glow', accent: '#ff2e97', bgOpacity: 0.88 },
       modules: { widgets: true, stickers: true },
-      enabledWidgets: ['clock', 'media', 'quote']
+      enabledWidgets: ['clock', 'media', 'vinyl', 'quote']
     },
     {
       id: 'builtin-minimal',

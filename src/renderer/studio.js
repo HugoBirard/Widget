@@ -84,7 +84,8 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     pomodoro:  { icon: '⏱', desc: 'Minuteur Focus 25 min / Pause 5 min' },
     launcher:  { icon: '⚡', desc: 'Raccourcis web & apps en 1 clic' },
     quote:     { icon: '✦', desc: 'Objectif du jour & citation inspirante' },
-    media:     { icon: '♪', desc: 'Spotify & lecteurs médias (Play / Suivant)' },
+    media:     { icon: '♪', desc: 'Lecteur complet : pochette, chrono & contrôles' },
+    vinyl:     { icon: '◉', desc: 'Vinyle & pochette qui tourne + bras de platine' },
     countdown: { icon: '◰', desc: 'Comptes à rebours & échéances importantes' }
   };
 
@@ -404,6 +405,8 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const sys = disp.system || {};
     const lch = disp.launcher || {};
     const quo = disp.quote || {};
+    const med = disp.media || {};
+    const vin = disp.vinyl || {};
     const chk = (key, label, checked, sub = '') => `
       <label class="toggle-row">
         <div class="toggle-copy">
@@ -461,6 +464,84 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         <div class="toggle-grid">
           ${chk('root.autoGameMode', 'Mode Jeu automatique', state.autoGameMode !== false, 'Met en pause les widgets pendant Valorant / Steam')}
           ${chk('root.snapToGrid', 'Grille magnétique', state.snapToGrid !== false, 'Aligne proprement les bords lors du déplacement')}
+        </div>
+      </div>
+
+      <div class="studio-card">
+        <div class="studio-card-head">
+          <div class="card-title-wrap">
+            <span class="card-ico">◉</span>
+            <div>
+              <div class="card-title">Musique : Vinyle & Pochette Tournante</div>
+              <div class="card-sub">Chaque élément est optionnel — active uniquement ce que tu veux voir</div>
+            </div>
+          </div>
+          <label class="mod-row" style="gap:8px;">
+            <span style="font-size:11px;color:#8c92ac;">Widget Vinyle</span>
+            <input type="checkbox" class="pro-switch" ${state.widgets?.vinyl?.enabled ? 'checked' : ''} data-toggle-key="widget.vinyl" />
+          </label>
+        </div>
+
+        <div class="studio-label">Vitesse de rotation du disque</div>
+        <div class="pill-row" style="margin-bottom:12px;">
+          ${[
+            { id: 'slow',   label: 'Lent (33 tours)' },
+            { id: 'normal', label: 'Normal' },
+            { id: 'fast',   label: 'Rapide (45 tours)' }
+          ].map(
+            (sp) => `<button class="seg-btn ${(vin.spinSpeed || 'normal') === sp.id ? 'selected' : ''}" data-vinyl-speed="${sp.id}">${sp.label}</button>`
+          ).join('')}
+        </div>
+
+        <div class="toggle-grid">
+          ${chk('display.vinyl.spin',             'Faire tourner la pochette', vin.spin !== false)}
+          ${chk('display.vinyl.showTonearm',      'Bras de platine animé', vin.showTonearm !== false)}
+          ${chk('display.vinyl.showProgressRing', 'Anneau de progression circulaire', vin.showProgressRing !== false)}
+          ${chk('display.vinyl.showTitle',        'Nom de la musique', vin.showTitle !== false)}
+          ${chk('display.vinyl.showArtist',       'Nom de l\'artiste', vin.showArtist !== false)}
+          ${chk('display.vinyl.showAlbum',        'Nom de l\'album', Boolean(vin.showAlbum))}
+          ${chk('display.vinyl.showControls',     'Contrôles rapides (⏮ ▶ ⏭)', vin.showControls !== false)}
+          ${chk('display.vinyl.frameless',        'Mode flottant sans cadre', Boolean(vin.frameless), 'Pose le vinyle directement sur le fond d\'écran')}
+        </div>
+      </div>
+
+      <div class="studio-card">
+        <div class="studio-card-head">
+          <div class="card-title-wrap">
+            <span class="card-ico">♪</span>
+            <div>
+              <div class="card-title">Musique : Lecteur Média / Spotify</div>
+              <div class="card-sub">Personnalise la pochette, la barre de temps, le fond ambiant et l'égaliseur</div>
+            </div>
+          </div>
+          <label class="mod-row" style="gap:8px;">
+            <span style="font-size:11px;color:#8c92ac;">Widget Lecteur</span>
+            <input type="checkbox" class="pro-switch" ${state.widgets?.media?.enabled ? 'checked' : ''} data-toggle-key="widget.media" />
+          </label>
+        </div>
+
+        <div class="studio-label">Style de la pochette d'album</div>
+        <div class="pill-row" style="margin-bottom:12px;">
+          ${[
+            { id: 'vinyl',  label: '◉ Vinyle tournant' },
+            { id: 'sleeve', label: '▣ Pochette + Disque' },
+            { id: 'square', label: '▢ Pochette carrée' },
+            { id: 'none',   label: 'Sans pochette' }
+          ].map(
+            (cs) => `<button class="seg-btn ${(med.coverStyle || 'vinyl') === cs.id ? 'selected' : ''}" data-media-cover="${cs.id}">${cs.label}</button>`
+          ).join('')}
+        </div>
+
+        <div class="toggle-grid">
+          ${chk('display.media.spinCover',     'Rotation de la pochette', med.spinCover !== false)}
+          ${chk('display.media.showAmbientBg', 'Fond ambiant flouté (album)', med.showAmbientBg !== false)}
+          ${chk('display.media.showTitle',     'Nom de la musique', med.showTitle !== false)}
+          ${chk('display.media.showArtist',    'Nom de l\'artiste', med.showArtist !== false)}
+          ${chk('display.media.showAlbum',     'Nom de l\'album', med.showAlbum !== false)}
+          ${chk('display.media.showProgress',  'Barre de progression & chrono', med.showProgress !== false)}
+          ${chk('display.media.showEqualizer', 'Égaliseur audio animé', med.showEqualizer !== false)}
+          ${chk('display.media.showControls',  'Boutons ⏮ ▶ ⏭', med.showControls !== false)}
+          ${chk('display.media.showSource',    'Badge lecteur (Spotify…)', med.showSource !== false)}
         </div>
       </div>
 
@@ -1182,6 +1263,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
     const lCols = e.target.closest('[data-launcher-cols]');
     if (lCols) { state = await api.updateConfig({ display: { launcher: { cols: Number(lCols.dataset.launcherCols) } } }); render(); return; }
+
+    const mCov = e.target.closest('[data-media-cover]');
+    if (mCov) { state = await api.updateConfig({ display: { media: { coverStyle: mCov.dataset.mediaCover } } }); render(); return; }
+
+    const vSpd = e.target.closest('[data-vinyl-speed]');
+    if (vSpd) { state = await api.updateConfig({ display: { vinyl: { spinSpeed: vSpd.dataset.vinylSpeed } } }); render(); return; }
 
     const accBtn = e.target.closest('[data-accent]');
     if (accBtn) { state = await api.updateConfig({ appearance: { accent: accBtn.dataset.accent } }); render(); return; }

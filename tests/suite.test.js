@@ -23,8 +23,8 @@ test.after(() => {
   } catch {}
 });
 
-test('Widget Registry: single source of truth has 9 valid widgets & built-in profiles', () => {
-  assert.equal(WIDGET_REGISTRY.length, 9);
+test('Widget Registry: single source of truth has 10 valid widgets & built-in profiles', () => {
+  assert.equal(WIDGET_REGISTRY.length, 10);
   for (const w of WIDGET_REGISTRY) {
     assert.ok(w.id && w.title);
     assert.ok(w.minW >= 200 && w.minH >= 120);
@@ -99,6 +99,8 @@ test('Media status & Auto Game Mode watcher execute cleanly without errors', asy
   const med = await getMediaStatus(true);
   assert.equal(typeof med.title, 'string');
   assert.equal(typeof med.playing, 'boolean');
+  assert.equal(typeof med.artworkUrl, 'string');
+  assert.equal(typeof med.duration, 'number');
   assert.ok(!med.artist.includes('?'), `Encoding bug in media artist: ${med.artist}`);
 
   let changed = null;
