@@ -21,6 +21,7 @@ function createStickersModule(ctx) {
     ensureStickersDir,
     stickersDir,
     clampBounds,
+    setWindowBoundsForced = (win, b) => win.setBounds(b),
     createDesktopSurfaceWindow,
     sendWindowsToDesktopBottom,
     isPeekMode,
@@ -62,13 +63,13 @@ function createStickersModule(ctx) {
       }
     }
 
-    const bounds = clampBounds(sticker, 70, 70);
+    const bounds = clampBounds(sticker, 60, 60);
     const win = createDesktopSurfaceWindow({
       id: sticker.id,
       title: `Adwaita Sticker — ${sticker.name || sticker.id}`,
       bounds,
-      minW: 70,
-      minH: 70,
+      minW: 60,
+      minH: 60,
       query: { sticker: sticker.id },
       clickThrough: true,
       onBoundsChange: (b) => {
@@ -262,7 +263,7 @@ function createStickersModule(ctx) {
     const cfg = getConfig();
     const display = screen.getPrimaryDisplay().workArea;
     const count = (cfg.stickers || []).length;
-    const size = Math.max(70, Math.min(380, Number(sticker.size || 140)));
+    const size = Math.max(60, Math.min(600, Number(sticker.size || 152)));
     const created = {
       id: `stk-${Date.now()}`,
       name: sticker.name || 'Sticker',
@@ -313,13 +314,13 @@ function createStickersModule(ctx) {
       if (s.id !== id) return s;
       const next = { ...s, ...cleanPatch };
       if (cleanPatch.size) {
-        const sz = Math.max(70, Math.min(420, Number(cleanPatch.size)));
+        const sz = Math.max(60, Math.min(600, Number(cleanPatch.size)));
         next.width = sz;
         next.height = sz;
         const win = windows.get(id);
         if (win && !win.isDestroyed()) {
           const b = win.getBounds();
-          win.setBounds(clampBounds({ x: b.x, y: b.y, width: sz, height: sz }, 70, 70));
+          setWindowBoundsForced(win, clampBounds({ x: b.x, y: b.y, width: sz, height: sz }, 60, 60));
         }
       }
       return next;

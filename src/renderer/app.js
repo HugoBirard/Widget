@@ -1598,7 +1598,7 @@ function mountSingleSticker(container, stickerId) {
     }
   });
 
-  // Direct desktop mouse-wheel rotation while in Edit Mode (!state.locked)
+  // Direct desktop mouse-wheel rotation (plain / Shift) AND resize (Ctrl + wheel) while in Edit Mode (!state.locked)
   container.addEventListener(
     'wheel',
     (e) => {
@@ -1606,12 +1606,30 @@ function mountSingleSticker(container, stickerId) {
       e.preventDefault();
       const stk = (state.stickers || []).find((s) => s.id === stickerId);
       if (!stk) return;
+      const badge = container.querySelector('[data-role="stk-rot-hud"]');
+      if (e.ctrlKey) {
+        const delta = e.deltaY < 0 ? 20 : -20;
+        const nextSz = Math.max(60, Math.min(600, Math.round((stk.width || 152) + delta)));
+        stk.width = nextSz;
+        stk.height = nextSz;
+        if (badge) {
+          badge.textContent = `${nextSz} px`;
+          badge.classList.add('is-active');
+          clearTimeout(hudTimer);
+          hudTimer = setTimeout(() => badge.classList.remove('is-active'), 750);
+        }
+        api.updateSticker(stickerId, { size: nextSz, _live: true });
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(() => {
+          api.updateSticker(stickerId, { size: stk.width });
+        }, 220);
+        return;
+      }
       const step = e.shiftKey ? 15 : 5;
       const dir = e.deltaY > 0 ? 1 : -1;
       const nextRot = normalizeAngle((stk.rotation || 0) + dir * step);
       stk.rotation = nextRot;
       renderSticker();
-      const badge = container.querySelector('[data-role="stk-rot-hud"]');
       if (badge) {
         badge.classList.add('is-active');
         clearTimeout(hudTimer);

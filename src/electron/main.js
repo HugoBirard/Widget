@@ -171,6 +171,20 @@ function getStoredWindowSize(win) {
   return { width: b.width, height: b.height };
 }
 
+function setWindowBoundsForced(win, bounds) {
+  if (!win || win.isDestroyed()) return;
+  const prevRef = isRefreshingSurface;
+  isRefreshingSurface = true;
+  try {
+    const wasResizable = win.isResizable();
+    if (!wasResizable) win.setResizable(true);
+    win.setBounds(bounds);
+    if (!wasResizable) win.setResizable(false);
+  } finally {
+    isRefreshingSurface = prevRef;
+  }
+}
+
 function refreshTransparentSurfaces() {
   if (process.platform !== 'win32') return;
   isRefreshingSurface = true;
@@ -179,8 +193,8 @@ function refreshTransparentSurfaces() {
       if (!win || win.isDestroyed() || !win.isVisible()) continue;
       const b = win.getBounds();
       const sz = getStoredWindowSize(win);
-      win.setBounds({ x: b.x, y: b.y, width: sz.width + 1, height: sz.height });
-      win.setBounds({ x: b.x, y: b.y, width: sz.width, height: sz.height });
+      setWindowBoundsForced(win, { x: b.x, y: b.y, width: sz.width + 1, height: sz.height });
+      setWindowBoundsForced(win, { x: b.x, y: b.y, width: sz.width, height: sz.height });
     }
   } catch {
     // ignore during shutdown
@@ -401,6 +415,7 @@ const widgetsModule = createWidgetsModule({
   saveConfig,
   defaultConfig: DEFAULT_CONFIG,
   clampBounds,
+  setWindowBoundsForced,
   createDesktopSurfaceWindow,
   sendWindowsToDesktopBottom,
   isPeekMode: () => peekMode,
@@ -413,6 +428,7 @@ const stickersModule = createStickersModule({
   ensureStickersDir,
   stickersDir: STICKERS_DIR,
   clampBounds,
+  setWindowBoundsForced,
   createDesktopSurfaceWindow,
   sendWindowsToDesktopBottom,
   isPeekMode: () => peekMode,
@@ -904,12 +920,7 @@ ipcMain.handle('resize-step', (event) => {
     nextW = Math.max(s.minW, Math.round(nextW / 8) * 8);
     nextH = Math.max(s.minH, Math.round(nextH / 8) * 8);
   }
-  isRefreshingSurface = true;
-  try {
-    win.setBounds({ x: s.winX, y: s.winY, width: nextW, height: nextH });
-  } finally {
-    isRefreshingSurface = false;
-  }
+  setWindowBoundsForced(win, { x: s.winX, y: s.winY, width: nextW, height: nextH });
   s.lastW = nextW;
   s.lastH = nextH;
   return true;

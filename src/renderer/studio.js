@@ -175,10 +175,11 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   };
 
   const SIZE_PRESETS = [
-    { label: 'S',  px: 110 },
-    { label: 'M',  px: 165 },
-    { label: 'L',  px: 230 },
-    { label: 'XL', px: 300 }
+    { label: 'S',   px: 110 },
+    { label: 'M',   px: 180 },
+    { label: 'L',   px: 280 },
+    { label: 'XL',  px: 400 },
+    { label: 'XXL', px: 540 }
   ];
 
   const ROT_PRESETS = [-90, -45, 0, 45, 90, 180];
@@ -926,6 +927,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       <div class="lib-sticker-tile" data-add-cat-stk="${esc(it.id)}" role="button" tabindex="0" title="${esc(it.n)} (${esc(subTag)}) — Cliquer pour poser">
         ${it.a ? '<span class="cat-gif-badge">ANIM</span>' : ''}
         <button class="cat-fav-btn ${fav ? 'is-fav' : ''}" data-fav-cat-stk="${esc(it.id)}" title="${fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${fav ? '♥' : '♡'}</button>
+        <button class="cat-zoom-btn" data-zoom-cat-stk="${esc(it.id)}" title="Voir en grand">🔍</button>
         <div class="lib-sticker-img"><img src="${esc(it.th || it.u)}" alt="" loading="lazy" class="${it.px ? 'is-pixelated' : ''}" /></div>
         <span class="lib-sticker-name">${esc(it.n)}</span>
         ${subTag ? `<span class="lib-sticker-sub">${esc(subTag)}</span>` : ''}
@@ -1208,7 +1210,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                     <span class="studio-label" style="margin:0;">Taille</span>
                     <span class="slider-val" id="draft-sz-val">${draft.size} px</span>
                   </div>
-                  <input class="studio-range" type="range" min="70" max="360" value="${draft.size}" data-act="draft-size" />
+                  <input class="studio-range" type="range" min="60" max="600" value="${draft.size}" data-act="draft-size" />
                   <div class="mini-preset-row">
                     ${SIZE_PRESETS.map(
                       (sp) => `<button class="mini-chip ${Math.abs(draft.size - sp.px) < 12 ? 'selected' : ''}" data-size-set="draft:${sp.px}">${sp.label}</button>`
@@ -1350,7 +1352,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                 <span class="studio-label" style="margin:0;">Taille</span>
                 <span class="slider-val" id="insp-sz-val">${size} px</span>
               </div>
-              <input class="studio-range" type="range" min="60" max="400" value="${size}" data-insp-size="${esc(s.id)}" />
+              <input class="studio-range" type="range" min="60" max="600" value="${size}" data-insp-size="${esc(s.id)}" />
               <div class="mini-preset-row">
                 ${SIZE_PRESETS.map(
                   (sp) => `<button class="mini-chip ${Math.abs(size - sp.px) < 12 ? 'selected' : ''}" data-size-set="insp:${sp.px}">${sp.label}</button>`
@@ -1767,6 +1769,48 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         draft.value = ''; draft.srcUrl = ''; draft.name = ''; draft.anim = 'none';
       }
       render();
+      return;
+    }
+
+    const zoomBtn = e.target.closest('[data-zoom-cat-stk]');
+    if (zoomBtn) {
+      e.stopPropagation();
+      const id = zoomBtn.dataset.zoomCatStk;
+      const it = catItemsById.get(id) || getFavoriteCatalog().find((f) => f && f.id === id);
+      if (!it) return;
+      document.getElementById('cat-lightbox')?.remove();
+      const lb = document.createElement('div');
+      lb.id = 'cat-lightbox';
+      lb.className = 'cat-lightbox';
+      const fav = isFavSticker(it.id);
+      lb.innerHTML = `
+        <div class="cat-lightbox-card">
+          <div class="cat-lightbox-stage"><img src="${esc(it.u || it.th)}" alt="" class="${it.px ? 'is-pixelated' : ''}" /></div>
+          <div class="cat-lightbox-title">${esc(it.n)}</div>
+          <div class="cat-lightbox-sub">${esc(styleShortLabel(it.s))}${it.l ? ` · ${esc(it.l)}` : ''}${it.a ? ' · Animé' : ''}</div>
+          <div class="cat-lightbox-actions">
+            <button class="pill-btn" data-lb-add="${esc(it.id)}">+ Poser sur le bureau</button>
+            <button class="seg-btn" data-lb-close="1">Fermer</button>
+          </div>
+        </div>
+      `;
+      lb.addEventListener('click', async (ev) => {
+        if (ev.target === lb || ev.target.closest('[data-lb-close]')) {
+          lb.remove();
+          return;
+        }
+        const addBtn = ev.target.closest('[data-lb-add]');
+        if (addBtn && typeof api.addCatalogSticker === 'function') {
+          addBtn.textContent = 'Téléchargement…';
+          addBtn.disabled = true;
+          state = await api.addCatalogSticker(addBtn.dataset.lbAdd);
+          lb.remove();
+          selectedStickerId = state.stickers?.[state.stickers.length - 1]?.id || null;
+          stickerView = 'inspect';
+          render();
+        }
+      });
+      document.body.appendChild(lb);
       return;
     }
 
@@ -2301,7 +2345,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const v = document.getElementById('insp-sz-val');
       if (v) v.textContent = `${sz} px`;
       const cur = getSelectedSticker();
-      if (cur) cur.width = sz;
+      if (cur) {
+        cur.width = sz;
+        cur.height = sz;
+        const dim = document.getElementById('insp-dim-badge');
+        if (dim) {
+          const rot = normalizeDeg(cur.rotation || 0);
+          dim.textContent = `${sz} px · ${rot > 0 ? '+' : ''}${rot}°`;
+        }
+      }
       api.updateSticker(el.dataset.inspSize, { size: sz, _live: true });
       return;
     }

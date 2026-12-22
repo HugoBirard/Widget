@@ -12,6 +12,7 @@ function createWidgetsModule(ctx) {
     saveConfig,
     defaultConfig,
     clampBounds,
+    setWindowBoundsForced = (win, b) => win.setBounds(b),
     createDesktopSurfaceWindow,
     sendWindowsToDesktopBottom,
     isPeekMode,
@@ -76,7 +77,7 @@ function createWidgetsModule(ctx) {
           if (wCfg && meta) {
             const curB = existing.getBounds();
             if (Math.abs(curB.width - wCfg.width) > 2 || Math.abs(curB.height - wCfg.height) > 2) {
-              existing.setBounds(clampBounds({ x: curB.x, y: curB.y, width: wCfg.width, height: wCfg.height }, meta.minW, meta.minH));
+              setWindowBoundsForced(existing, clampBounds({ x: curB.x, y: curB.y, width: wCfg.width, height: wCfg.height }, meta.minW, meta.minH));
             }
           }
           if (!existing.isVisible()) existing.showInactive();
