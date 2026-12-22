@@ -660,7 +660,8 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
     inner = preset.svg(color, color2);
   } else if (sticker.kind === 'image') {
     const src = sticker.srcUrl || sticker.value || '';
-    inner = `<img class="sticker-img crop-${cropShape}" src="${src}" alt="" draggable="false" />`;
+    const pixCls = sticker.pixelated ? ' is-pixelated' : '';
+    inner = `<img class="sticker-img crop-${cropShape}${pixCls}" src="${src}" alt="" draggable="false" />`;
   } else if (sticker.kind === 'text') {
     const safe = String(sticker.value || 'CYBER // 26')
       .replace(/&/g, '&amp;')

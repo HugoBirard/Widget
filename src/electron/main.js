@@ -437,6 +437,7 @@ function getClientState() {
     stickers: stickersModule.resolveUrls(config.stickers),
     stickerLibrary: stickersModule.listLibrary(),
     stickerLibraryDir: stickersModule.libraryDir,
+    stickerCatalogMeta: stickersModule.getCatalogMeta(),
     peekMode,
     peekShortcut: PEEK_SHORTCUT
   };
@@ -942,6 +943,14 @@ ipcMain.handle('list-sticker-library', () => stickersModule.listLibrary());
 
 ipcMain.handle('add-library-sticker', (_event, fileName) => {
   stickersModule.importFromLibrary(fileName);
+  syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('query-sticker-catalog', (_event, params) => stickersModule.queryCatalog(params || {}));
+
+ipcMain.handle('add-catalog-sticker', async (_event, itemId) => {
+  await stickersModule.importFromCatalog(itemId);
   syncWindows();
   return getClientState();
 });

@@ -15,6 +15,7 @@ const { getWeather } = require('../src/shared/weather');
 const { getQuotes } = require('../src/shared/finance');
 const { getMediaStatus } = require('../src/shared/media');
 const { createAutoGameModeWatcher } = require('../src/modules/gamemode');
+const { getCatalogMeta, queryCatalog } = require('../src/shared/sticker-catalog');
 const { createWebServer } = require('../src/web/server');
 
 test.after(() => {
@@ -183,6 +184,18 @@ test('Web Server: full HTTP API parity & path-traversal protection', async () =>
     assert.equal(sysRes.status, 200);
     const medRes = await fetch(`${baseUrl}/api/media`);
     assert.equal(medRes.status, 200);
+
+    // Massive 5,000+ Sticker Catalog search & Web API parity
+    const meta = getCatalogMeta();
+    assert.ok(meta.total >= 4000, `Expected >= 4000 stickers in catalog, got ${meta.total}`);
+    const luffyRes = queryCatalog({ q: 'luffy', style: 'bside' });
+    assert.ok(luffyRes.total >= 5, `Expected multiple Luffy stickers, got ${luffyRes.total}`);
+    const valoAnim = queryCatalog({ style: 'valorant', animOnly: true });
+    assert.ok(valoAnim.total >= 50, `Expected >= 50 animated Valorant sprays, got ${valoAnim.total}`);
+    const catHttp = await fetch(`${baseUrl}/api/stickers/catalog?style=pixel&q=pikachu`);
+    assert.equal(catHttp.status, 200);
+    const catJson = await catHttp.json();
+    assert.ok(catJson.total >= 1);
   } finally {
     server.close();
   }

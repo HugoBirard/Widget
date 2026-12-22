@@ -2,7 +2,8 @@
 window.mountStudioApp = function (root, api, initialState, initialTab = 'style') {
   document.title = 'Hypr Studio — Visuel · Widgets · Stickers';
   let state = initialState;
-  let activeTab = initialTab || 'style';
+  const openDirectCatalog = initialTab === 'catalog';
+  let activeTab = openDirectCatalog ? 'stickers' : (initialTab || 'style');
 
   // Widgets tab Master-Detail state (prefer first enabled widget)
   const firstEnabledWidget = () =>
@@ -12,14 +13,38 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   let selectedWidgetId = firstEnabledWidget();
 
   // Stickers tab Master-Detail state (prefer first enabled sticker on open)
-  let stickerView = (state.stickers && state.stickers.length) ? 'inspect' : 'create'; // 'inspect' | 'create'
+  let stickerView = openDirectCatalog ? 'create' : ((state.stickers && state.stickers.length) ? 'inspect' : 'create'); // 'inspect' | 'create'
   let selectedStickerId =
     (state.stickers || []).find((s) => s.enabled !== false)?.id ||
     state.stickers?.[0]?.id ||
     null;
-  let creatorMode = (state.stickerLibrary && state.stickerLibrary.length) ? 'library' : 'builtin'; // 'library' | 'builtin' | 'image' | 'text'
+  let creatorMode = (state.stickerCatalogMeta?.total > 0) ? 'catalog' : ((state.stickerLibrary && state.stickerLibrary.length) ? 'library' : 'builtin'); // 'catalog' | 'library' | 'builtin' | 'image' | 'text'
   let activeCategory = 'Tous';
   let libSearch = '';
+  let catQuery = { q: '', style: 'all', license: 'all', animOnly: false, page: 1 };
+  let catData = null;
+  let catLoading = false;
+  let catSearchTimer = null;
+
+  async function refreshCatalog(keepScroll = false) {
+    if (typeof api.queryStickerCatalog !== 'function') return;
+    catLoading = true;
+    const res = await api.queryStickerCatalog({ ...catQuery, pageSize: 48 });
+    catLoading = false;
+    catData = res;
+    if (activeTab === 'stickers' && stickerView === 'create' && creatorMode === 'catalog') {
+      const box = document.getElementById('cat-results-box');
+      if (box) {
+        box.innerHTML = renderCatalogResultsHtml();
+        if (!keepScroll) {
+          const sc = root.querySelector('.stk-controls-scroll');
+          if (sc) sc.scrollTop = 0;
+        }
+      } else {
+        render();
+      }
+    }
+  }
   let draft = {
     kind: 'builtin',
     value: 'jinx-cloud',
@@ -831,6 +856,56 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       .join('');
   }
 
+  function renderCatalogResultsHtml() {
+    if (catLoading && !catData) {
+      return `<div class="empty-state">Chargement du catalogue…</div>`;
+    }
+    const d = catData || { total: 0, grandTotal: state.stickerCatalogMeta?.total || 0, page: 1, totalPages: 1, styles: state.stickerCatalogMeta?.styles || [], licenses: [], items: [] };
+    const fmtNum = (n) => Number(n || 0).toLocaleString('fr-FR');
+    return `
+      <div class="cat-filter-row">
+        <button class="cat-pill ${catQuery.style === 'all' ? 'active' : ''}" data-cat-style="all">Tous (${fmtNum(d.grandTotal)})</button>
+        ${(d.styles || []).map(
+          (st) => `<button class="cat-pill ${catQuery.style === st.id ? 'active' : ''}" data-cat-style="${esc(st.id)}">${esc(st.label)} (${fmtNum(st.count)})</button>`
+        ).join('')}
+        <button class="cat-pill ${catQuery.animOnly ? 'active' : ''}" data-act="cat-toggle-anim" title="Afficher uniquement les stickers animés GIF">⚡ Animés</button>
+      </div>
+      ${(d.licenses || []).length > 1 ? `
+        <div class="cat-lic-row">
+          <button class="mini-chip ${catQuery.license === 'all' ? 'selected' : ''}" data-cat-lic="all">Toutes licences</button>
+          ${d.licenses.map(
+            (lic) => `<button class="mini-chip ${catQuery.license === lic.name ? 'selected' : ''}" data-cat-lic="${esc(lic.name)}">${esc(lic.name)} (${lic.count})</button>`
+          ).join('')}
+        </div>` : ''}
+      <div class="lib-hint" style="margin-bottom:9px;">
+        <strong>${fmtNum(d.total)}</strong> sticker${d.total > 1 ? 's' : ''} trouvé${d.total > 1 ? 's' : ''} — clique sur un sticker pour le télécharger localement et le poser sur ton bureau.
+      </div>
+      <div class="lib-sticker-grid">
+        ${
+          !(d.items || []).length
+            ? `<div class="empty-state" style="grid-column:1/-1;">Aucun sticker trouvé pour cette recherche. Essaie « Luffy », « Gojo », « Jett », « Wingman », « Pikachu » ou « Chat ».</div>`
+            : d.items
+                .map(
+                  (it) => `
+                  <button class="lib-sticker-tile" data-add-cat-stk="${esc(it.id)}" title="${esc(it.n)} (${esc(it.l)})">
+                    ${it.a ? '<span class="cat-gif-badge">GIF</span>' : ''}
+                    <div class="lib-sticker-img"><img src="${esc(it.th || it.u)}" alt="" loading="lazy" class="${it.px ? 'is-pixelated' : ''}" /></div>
+                    <span class="lib-sticker-name">${esc(it.n)}</span>
+                    <span class="lib-add-badge">+ Ajouter</span>
+                  </button>`
+                )
+                .join('')
+        }
+      </div>
+      ${d.totalPages > 1 ? `
+        <div class="cat-pager">
+          <button class="seg-btn" data-cat-page="${Math.max(1, d.page - 1)}" ${d.page <= 1 ? 'disabled' : ''}>← Précédent</button>
+          <span class="cat-page-info">Page ${d.page} / ${d.totalPages}</span>
+          <button class="seg-btn" data-cat-page="${Math.min(d.totalPages, d.page + 1)}" ${d.page >= d.totalPages ? 'disabled' : ''}>Suivant →</button>
+        </div>` : ''}
+    `;
+  }
+
   function renderStickerCreator() {
     const previewObj = {
       ...draft,
@@ -844,11 +919,16 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const rot = normalizeDeg(draft.rotation || 0);
     const glow = Math.round(draft.glow || 0);
     const isAnimated = draft.anim && draft.anim !== 'none';
+    const catTotal = state.stickerCatalogMeta?.total || 0;
+    if (creatorMode === 'catalog' && !catData && !catLoading) {
+      setTimeout(() => refreshCatalog(true), 0);
+    }
 
     return `
       <div class="stk-detail-head">
         <div class="stk-detail-title">Nouveau sticker</div>
         <div class="seg-group">
+          ${catTotal > 0 ? `<button class="seg-chip ${creatorMode === 'catalog' ? 'active' : ''}" data-cmode="catalog">Catalogue (${catTotal.toLocaleString('fr-FR')})</button>` : ''}
           <button class="seg-chip ${creatorMode === 'library' ? 'active' : ''}" data-cmode="library">Dossier (${(state.stickerLibrary || []).length})</button>
           <button class="seg-chip ${creatorMode === 'builtin' ? 'active' : ''}" data-cmode="builtin">Vectoriels</button>
           <button class="seg-chip ${creatorMode === 'image' ? 'active' : ''}" data-cmode="image">Image / GIF</button>
@@ -857,7 +937,19 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       </div>
 
       ${
-        creatorMode === 'library'
+        creatorMode === 'catalog'
+          ? `
+          <div class="stk-controls-scroll">
+            <div class="studio-card" style="margin-bottom:0;">
+              <div class="lib-toolbar">
+                <input class="text-input lib-search-input" id="cat-search" type="search" value="${esc(catQuery.q)}" placeholder="🔍 Chercher parmi ${catTotal.toLocaleString('fr-FR')} stickers (Luffy, Gojo, Jett, Wingman, Pikachu, Chat…)" />
+              </div>
+              <div id="cat-results-box">
+                ${renderCatalogResultsHtml()}
+              </div>
+            </div>
+          </div>`
+          : creatorMode === 'library'
           ? `
           <div class="stk-controls-scroll">
             <div class="studio-card" style="margin-bottom:0;">
@@ -1492,7 +1584,9 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     if (cmode) {
       creatorMode = cmode.dataset.cmode;
       draft.kind = creatorMode;
-      if (creatorMode === 'builtin') {
+      if (creatorMode === 'catalog') {
+        refreshCatalog(true);
+      } else if (creatorMode === 'builtin') {
         const b = window.BUILTIN_STICKERS[0];
         draft.value = b.id; draft.name = b.name; draft.anim = b.defaultAnim;
         draft.color = b.defaultColor || draft.color;
@@ -1502,6 +1596,42 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       } else if (creatorMode === 'image') {
         draft.value = ''; draft.srcUrl = ''; draft.name = ''; draft.anim = 'none';
       }
+      render();
+      return;
+    }
+
+    const catStyleBtn = e.target.closest('[data-cat-style]');
+    if (catStyleBtn) {
+      catQuery.style = catStyleBtn.dataset.catStyle;
+      catQuery.license = 'all';
+      catQuery.page = 1;
+      refreshCatalog(false);
+      return;
+    }
+
+    const catLicBtn = e.target.closest('[data-cat-lic]');
+    if (catLicBtn) {
+      catQuery.license = catLicBtn.dataset.catLic;
+      catQuery.page = 1;
+      refreshCatalog(false);
+      return;
+    }
+
+    const catPageBtn = e.target.closest('[data-cat-page]');
+    if (catPageBtn && !catPageBtn.disabled) {
+      catQuery.page = Number(catPageBtn.dataset.catPage) || 1;
+      refreshCatalog(false);
+      return;
+    }
+
+    const addCatBtn = e.target.closest('[data-add-cat-stk]');
+    if (addCatBtn && typeof api.addCatalogSticker === 'function') {
+      addCatBtn.classList.add('is-loading');
+      const lbl = addCatBtn.querySelector('.lib-sticker-name');
+      if (lbl) lbl.textContent = 'Téléchargement…';
+      state = await api.addCatalogSticker(addCatBtn.dataset.addCatStk);
+      selectedStickerId = state.stickers?.[state.stickers.length - 1]?.id || null;
+      stickerView = 'inspect';
       render();
       return;
     }
@@ -1633,7 +1763,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       render();
     } else if (act === 'open-creator') {
       stickerView = 'create';
+      if (creatorMode === 'catalog') refreshCatalog(true);
       render();
+    } else if (act === 'cat-toggle-anim') {
+      catQuery.animOnly = !catQuery.animOnly;
+      catQuery.page = 1;
+      refreshCatalog(false);
     } else if (act === 'draft-flip') {
       draft.flipX = !draft.flipX;
       render();
@@ -1808,6 +1943,13 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
   root.addEventListener('input', async (e) => {
     const el = e.target;
+    if (el.id === 'cat-search') {
+      catQuery.q = el.value;
+      catQuery.page = 1;
+      clearTimeout(catSearchTimer);
+      catSearchTimer = setTimeout(() => refreshCatalog(false), 140);
+      return;
+    }
     if (el.id === 'lib-search') {
       libSearch = el.value;
       const grid = document.getElementById('lib-sticker-grid');

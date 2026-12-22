@@ -736,6 +736,10 @@ body.editing .sticker-edit-chip { display: flex; align-items: center; }
   object-fit: contain;
   display: block;
 }
+.sticker-img.is-pixelated, .is-pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
 
 .sticker-text-pro {
   padding: 8px 16px;
@@ -1314,6 +1318,26 @@ body.studio-mode ::-webkit-scrollbar-thumb:hover { background: rgba(51, 204, 255
   background: #33ccff; color: #0b0c12; opacity: 0; transition: opacity 130ms ease;
 }
 .lib-sticker-tile:hover .lib-add-badge { opacity: 1; }
+.lib-sticker-tile.is-loading { opacity: 0.6; pointer-events: none; border-color: #33ccff; }
+.cat-gif-badge {
+  position: absolute; top: 6px; left: 6px;
+  font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 5px;
+  background: rgba(0, 255, 153, 0.2); color: #00ff99;
+  border: 1px solid rgba(0, 255, 153, 0.45);
+  letter-spacing: 0.04em;
+}
+.cat-filter-row {
+  display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 8px;
+}
+.cat-lic-row {
+  display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px;
+}
+.cat-pager {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 12px; padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.075);
+}
+.cat-page-info { font-size: 11.5px; color: #94a3b8; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .pro-preset-grid {
   display: grid;

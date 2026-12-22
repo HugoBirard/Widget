@@ -9,6 +9,7 @@ const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
 const { getMediaStatus, controlMedia } = require('../shared/media');
+const { getCatalogMeta, getCatalogItem, queryCatalog } = require('../shared/sticker-catalog');
 
 const PORT = Number(process.env.PORT || 4173);
 const RENDERER_DIR = path.resolve(__dirname, '..', 'renderer');
@@ -68,6 +69,7 @@ function formatWebConfig() {
       stickers: config.modules?.stickers !== false
     },
     builtinProfiles: BUILTIN_PROFILES,
+    stickerCatalogMeta: getCatalogMeta(),
     stickers: (config.stickers || []).map((s) => ({
       ...s,
       srcUrl: s.kind === 'image' && s.value && !s.value.startsWith('http')
@@ -154,6 +156,54 @@ function createWebServer() {
             height: it.size,
             ...it
           }));
+          saveConfig(config);
+        }
+        return sendJson(res, 200, formatWebConfig());
+      }
+
+      if (url.pathname === '/api/stickers/catalog' && req.method === 'GET') {
+        const resCat = queryCatalog({
+          q: url.searchParams.get('q') || '',
+          style: url.searchParams.get('style') || 'all',
+          license: url.searchParams.get('license') || 'all',
+          animOnly: url.searchParams.get('animOnly') === '1' || url.searchParams.get('animOnly') === 'true',
+          page: Number(url.searchParams.get('page') || 1),
+          pageSize: Number(url.searchParams.get('pageSize') || 48)
+        });
+        return sendJson(res, 200, resCat);
+      }
+
+      if (url.pathname === '/api/stickers/catalog' && req.method === 'POST') {
+        const { itemId } = await readBody(req);
+        const item = getCatalogItem(itemId);
+        if (item) {
+          config.stickers = [
+            ...(config.stickers || []),
+            {
+              id: `stk-${Date.now()}`,
+              name: item.n || 'Sticker',
+              kind: 'image',
+              value: item.u,
+              anim: 'none',
+              finish: item.s === 'valorant' ? 'white-outline' : 'clean',
+              pixelated: Boolean(item.px),
+              opacity: 1,
+              rotation: 0,
+              color: '#ff2e97',
+              color2: '#33ccff',
+              glow: 0,
+              speed: 1,
+              flipX: false,
+              flipY: false,
+              cropShape: 'free',
+              reactive: false,
+              enabled: true,
+              x: 120,
+              y: 120,
+              width: item.s === 'pixel' ? 136 : 165,
+              height: item.s === 'pixel' ? 136 : 165
+            }
+          ];
           saveConfig(config);
         }
         return sendJson(res, 200, formatWebConfig());

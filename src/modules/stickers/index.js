@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { dialog, screen, shell } = require('electron');
+const { getCatalogItem, queryCatalog, getCatalogMeta } = require('../../shared/sticker-catalog');
 
 const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
 const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
@@ -182,6 +183,53 @@ function createStickersModule(ctx) {
     });
   }
 
+  async function importFromCatalog(itemId) {
+    const item = getCatalogItem(itemId);
+    if (!item || !item.u) return null;
+
+    const extMatch = String(item.u).match(/\.(gif|webp|png|jpg|jpeg)(?:\?|$)/i);
+    const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.png';
+    const safeSlug = String(item.n || item.id)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32) || item.id;
+    const libName = `cat-${item.s}-${safeSlug}-${item.id.replace(/[^a-zA-Z0-9]/g, '').slice(-6)}${ext}`;
+    const libDest = path.join(ensureLibraryDir(), libName);
+
+    // Download once into local Pictures/Stickers (reused offline forever afterwards!)
+    if (!fs.existsSync(libDest)) {
+      try {
+        const res = await fetch(item.u, { headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' } });
+        if (!res.ok) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 100) return null;
+        fs.writeFileSync(libDest, buf);
+      } catch {
+        return null;
+      }
+    }
+
+    const destName = `${safeSlug}-${Date.now()}${ext}`;
+    const dest = path.join(ensureStickersDir(), destName);
+    fs.copyFileSync(libDest, dest);
+
+    const defaultFinish = item.s === 'valorant' ? 'white-outline' : 'clean';
+    const defaultSize = item.s === 'pixel' ? 136 : 165;
+    return add({
+      name: item.n || 'Sticker',
+      kind: 'image',
+      value: destName,
+      anim: 'none',
+      finish: defaultFinish,
+      pixelated: Boolean(item.px),
+      glow: 0,
+      size: defaultSize,
+      opacity: 1
+    });
+  }
+
   function openLibraryFolder() {
     ensureLibraryDir();
     shell.openPath(STICKER_LIBRARY_DIR);
@@ -230,6 +278,7 @@ function createStickersModule(ctx) {
       speed: Number(sticker.speed ?? 1),
       flipX: Boolean(sticker.flipX),
       flipY: Boolean(sticker.flipY),
+      pixelated: Boolean(sticker.pixelated),
       cropShape: sticker.cropShape || 'free',
       reactive: Boolean(sticker.reactive),
       enabled: true,
@@ -404,6 +453,9 @@ function createStickersModule(ctx) {
     pickImage,
     listLibrary,
     importFromLibrary,
+    importFromCatalog,
+    queryCatalog,
+    getCatalogMeta,
     openLibraryFolder,
     libraryDir: STICKER_LIBRARY_DIR,
     add,

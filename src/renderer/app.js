@@ -23,6 +23,19 @@ const api = window.widgetAPI || {
   pickStickerImage: async () => null,
   listStickerLibrary: async () => [],
   addLibrarySticker: async () => api.getConfig(),
+  queryStickerCatalog: async (params = {}) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
+    }
+    return (await fetch(`/api/stickers/catalog?${q}`)).json();
+  },
+  addCatalogSticker: async (itemId) =>
+    (await fetch('/api/stickers/catalog', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemId })
+    })).json(),
   openStickerFolder: async () => '',
   addSticker: async (sticker) =>
     (await fetch('/api/stickers', {

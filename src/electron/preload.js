@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   pickStickerImage: () => ipcRenderer.invoke('pick-sticker-image'),
   listStickerLibrary: () => ipcRenderer.invoke('list-sticker-library'),
   addLibrarySticker: (fileName) => ipcRenderer.invoke('add-library-sticker', fileName),
+  queryStickerCatalog: (params) => ipcRenderer.invoke('query-sticker-catalog', params),
+  addCatalogSticker: (itemId) => ipcRenderer.invoke('add-catalog-sticker', itemId),
   openStickerFolder: () => ipcRenderer.invoke('open-sticker-folder'),
   addSticker: (sticker) => ipcRenderer.invoke('add-sticker', sticker),
   updateSticker: (id, patch) => ipcRenderer.invoke('update-sticker', { id, patch }),
