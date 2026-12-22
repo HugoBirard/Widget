@@ -29,6 +29,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   let catReqSeq = 0;
   let catSearchTimer = null;
   let catRecentTimer = null;
+  let mediaScaleTimer = null;
   const catItemsById = new Map();
 
   const fmtCompact = (n) => {
@@ -1415,6 +1416,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                         (sh) => `<button class="seg-btn ${(s.sharpness || (s.pixelated ? 'pixel' : 'auto')) === sh.id ? 'selected' : ''}" data-insp-sharp="${sh.id}">${sh.label}</button>`
                       ).join('')}
                     </div>
+                    ${!/\.(gif|webp)(\?|$)/i.test(String(s.value || '')) && typeof api.upscaleSticker === 'function' ? `
+                      <div style="margin-top:8px;">
+                        <button class="seg-btn cat-surprise-btn" data-upscale-stk="${esc(s.id)}" title="Reconstruit l'image en 1024 px HD sans flou">✨ Upscaler en HD (1024 px)</button>
+                      </div>` : ''}
                   </div>
                   <div>
                     <div class="studio-label">Masque de recadrage</div>
@@ -2107,6 +2112,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
+    const upscaleBtn = e.target.closest('[data-upscale-stk]');
+    if (upscaleBtn && typeof api.upscaleSticker === 'function') {
+      upscaleBtn.textContent = '⏳ Upscaling HD…';
+      upscaleBtn.disabled = true;
+      state = await api.upscaleSticker(upscaleBtn.dataset.upscaleStk);
+      render();
+      return;
+    }
+
     const sharpBtn = e.target.closest('[data-insp-sharp]');
     if (sharpBtn && selectedStickerId) {
       const sh = sharpBtn.dataset.inspSharp;
@@ -2417,8 +2431,13 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const pct = Math.max(80, Math.min(220, Number(el.value) || 100));
       const isVinyl = (state.display?.media?.layout || 'vinyl') === 'vinyl';
       const w = Math.round((isVinyl ? 264 : 328) * (pct / 100));
+      const h = Math.round((isVinyl ? 300 : 178) * (pct / 100));
       const lbl = document.getElementById('media-scale-val');
       if (lbl) lbl.textContent = `${pct}% (${w} px)`;
+      clearTimeout(mediaScaleTimer);
+      mediaScaleTimer = setTimeout(async () => {
+        state = await api.updateConfig({ widgets: { media: { width: w, height: h, enabled: true } } });
+      }, 65);
       return;
     }
     if (el.dataset.act === 'bg-opacity') {

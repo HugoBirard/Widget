@@ -999,6 +999,13 @@ ipcMain.handle('update-sticker', (_event, { id, patch }) => {
   return payload;
 });
 
+ipcMain.handle('upscale-sticker', async (_event, id) => {
+  await stickersModule.upscale(id);
+  const payload = getClientState();
+  stickersModule.sendToSticker(id, payload);
+  return payload;
+});
+
 ipcMain.handle('delete-sticker', (_event, id) => {
   stickersModule.remove(id);
   syncWindows();

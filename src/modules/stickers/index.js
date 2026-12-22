@@ -7,12 +7,35 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { dialog, screen, shell } = require('electron');
 const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta } = require('../../shared/sticker-catalog');
 
 const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
 const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
+const STATIC_UPSCALE_EXTS = new Set(['.png', '.jpg', '.jpeg']);
+const UPSCALE_SCRIPT = path.join(__dirname, '..', 'electron', 'upscale-sticker.ps1');
+
+function upscaleStaticImage(inputPath, outputPath = inputPath, targetMin = 960) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32' || !fs.existsSync(UPSCALE_SCRIPT) || !fs.existsSync(inputPath)) {
+      return resolve({ ok: false });
+    }
+    const ext = path.extname(inputPath).toLowerCase();
+    if (!STATIC_UPSCALE_EXTS.has(ext)) return resolve({ ok: false, skipped: true });
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', UPSCALE_SCRIPT, '-InputPath', inputPath, '-OutputPath', outputPath, '-TargetMin', String(targetMin)],
+      { windowsHide: true, timeout: 10000 },
+      (err, stdout) => {
+        if (err) return resolve({ ok: false });
+        const info = String(stdout || '').trim();
+        resolve({ ok: true, info, upscaled: info.includes(':hd(') });
+      }
+    );
+  });
+}
 
 function createStickersModule(ctx) {
   const {
@@ -211,6 +234,10 @@ function createStickersModule(ctx) {
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.length < 100) return null;
         fs.writeFileSync(libDest, buf);
+        // Automatically HD-upscale small static PNG/JPG catalog stickers (Splatoon, Street Art, B-SIDE) to ~960px!
+        if (!item.px && !item.a && STATIC_UPSCALE_EXTS.has(ext.toLowerCase())) {
+          await upscaleStaticImage(libDest, libDest, 960);
+        }
       } catch {
         return null;
       }
@@ -342,6 +369,31 @@ function createStickersModule(ctx) {
     }
   }
 
+  async function upscale(id) {
+    const cfg = getConfig();
+    const stk = (cfg.stickers || []).find((s) => s.id === id);
+    if (!stk || stk.kind !== 'image' || !stk.value) return { ok: false };
+    const srcPath = path.isAbsolute(stk.value) ? stk.value : path.join(stickersDir, stk.value);
+    if (!fs.existsSync(srcPath)) return { ok: false };
+    const ext = path.extname(srcPath).toLowerCase();
+    if (!STATIC_UPSCALE_EXTS.has(ext)) return { ok: false, reason: 'animated' };
+
+    const base = path.basename(srcPath, ext).replace(/-hd\d+$/, '').slice(0, 36);
+    const destName = `${base}-hd${Date.now()}.png`;
+    const destPath = path.join(ensureStickersDir(), destName);
+    fs.copyFileSync(srcPath, destPath);
+    const res = await upscaleStaticImage(destPath, destPath, 1024);
+    if (!res.ok) {
+      try { fs.unlinkSync(destPath); } catch {}
+      return { ok: false };
+    }
+    cfg.stickers = (cfg.stickers || []).map((s) =>
+      s.id === id ? { ...s, value: destName, sharpness: 'auto', pixelated: false } : s
+    );
+    saveConfig(cfg);
+    return { ok: true, info: res.info };
+  }
+
   function remove(id) {
     const cfg = getConfig();
     cfg.stickers = (cfg.stickers || []).filter((s) => s.id !== id);
@@ -465,6 +517,7 @@ function createStickersModule(ctx) {
     libraryDir: STICKER_LIBRARY_DIR,
     add,
     update,
+    upscale,
     sendToSticker,
     remove,
     duplicate,

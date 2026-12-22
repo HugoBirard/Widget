@@ -1786,7 +1786,8 @@ body.studio-mode ::-webkit-scrollbar-thumb:hover { background: rgba(51, 204, 255
   position: relative;
   overflow: hidden;
 }
-.media-card > *:not(.media-ambient-bg) {
+.media-card > .media-vinyl-view,
+.media-card > .media-player-view {
   position: relative;
   z-index: 2;
 }

@@ -668,15 +668,12 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   const reactiveCls = sticker.reactive ? 'stk-reactive' : '';
   const sharpness = sticker.sharpness || (sticker.pixelated ? 'pixel' : 'auto');
   const isPixel = sharpness === 'pixel' || (sharpness === 'auto' && Boolean(sticker.pixelated));
-  const winSize = Math.max(Number(sticker.width || 0), Number(sticker.height || 0));
+  // Keep filter:none by default (auto) so Chromium renders HD PNGs natively at full GPU DPI without offscreen SVG blur!
+  // Only engage GPU unsharp convolution when the user explicitly selects "Netteté +" (sharpness === 'hd').
   const sharpenLevel =
-    sticker.kind !== 'image' || isPixel || sharpness === 'smooth'
+    sticker.kind !== 'image' || isPixel || sharpness !== 'hd'
       ? 0
-      : sharpness === 'hd'
-      ? 2
-      : winSize >= 220
-      ? 1
-      : 0;
+      : 2;
 
   let inner = '';
   if (sticker.kind === 'builtin') {

@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   openStickerFolder: () => ipcRenderer.invoke('open-sticker-folder'),
   addSticker: (sticker) => ipcRenderer.invoke('add-sticker', sticker),
   updateSticker: (id, patch) => ipcRenderer.invoke('update-sticker', { id, patch }),
+  upscaleSticker: (id) => ipcRenderer.invoke('upscale-sticker', id),
   deleteSticker: (id) => ipcRenderer.invoke('delete-sticker', id),
   duplicateSticker: (id) => ipcRenderer.invoke('duplicate-sticker', id),
   reorderSticker: (id, dir) => ipcRenderer.invoke('reorder-sticker', { id, dir }),

@@ -113,7 +113,7 @@ function createWidgetsModule(ctx) {
       };
       const win = windows.get(name);
       if (win && !win.isDestroyed()) {
-        win.setBounds(clampBounds(def, WIDGET_META[name].minW, WIDGET_META[name].minH));
+        setWindowBoundsForced(win, clampBounds(def, WIDGET_META[name].minW, WIDGET_META[name].minH));
       }
     }
     saveConfig(cfg);

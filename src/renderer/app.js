@@ -1423,6 +1423,24 @@ function mountMediaWidget(container) {
     updateProgressUi();
   }, 1000);
 
+  container.addEventListener(
+    'wheel',
+    (e) => {
+      if (state.locked || !e.ctrlKey) return;
+      e.preventDefault();
+      const cur = state.widgets?.media;
+      if (!cur) return;
+      const isVinyl = (state.display?.media?.layout || 'vinyl') === 'vinyl';
+      const baseW = isVinyl ? 264 : 328;
+      const baseH = isVinyl ? 300 : 178;
+      const step = e.deltaY < 0 ? 1.08 : 0.92;
+      const nextW = Math.max(Math.round(baseW * 0.8), Math.min(Math.round(baseW * 2.2), Math.round((cur.width || baseW) * step)));
+      const nextH = Math.round(nextW * (baseH / baseW));
+      api.updateConfig({ widgets: { media: { width: nextW, height: nextH } } });
+    },
+    { passive: false }
+  );
+
   container.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
