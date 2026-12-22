@@ -293,20 +293,14 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
     return `
       <h2 class="studio-heading">Choix d'affichage & Widgets</h2>
-      <p class="studio-hint">Active les widgets que tu veux sur ton bureau (9 modules disponibles).</p>
+      <p class="studio-hint">Active les widgets que tu veux sur ton bureau (${(window.WIDGET_REGISTRY || []).length} modules disponibles).</p>
 
       <div class="studio-section">
         <div class="studio-label">Widgets actifs</div>
         <div class="toggle-grid">
-          ${chk('widget.clock',     'Horloge & Météo', Boolean(state.widgets?.clock?.enabled))}
-          ${chk('widget.stocks',    'Bourse & Crypto', Boolean(state.widgets?.stocks?.enabled))}
-          ${chk('widget.system',    'Monitoring Système', Boolean(state.widgets?.system?.enabled))}
-          ${chk('widget.notes',     'Notes & To-Do', Boolean(state.widgets?.notes?.enabled))}
-          ${chk('widget.pomodoro',  'Focus & Pomodoro', Boolean(state.widgets?.pomodoro?.enabled))}
-          ${chk('widget.launcher',  'Raccourcis Rapides', Boolean(state.widgets?.launcher?.enabled))}
-          ${chk('widget.quote',     'Objectif & Inspiration', Boolean(state.widgets?.quote?.enabled))}
-          ${chk('widget.media',     'Lecteur Média / Spotify', Boolean(state.widgets?.media?.enabled))}
-          ${chk('widget.countdown', 'Deadlines & Compteur', Boolean(state.widgets?.countdown?.enabled))}
+          ${(window.WIDGET_REGISTRY || []).map(
+            (w) => chk(`widget.${w.id}`, w.title, Boolean(state.widgets?.[w.id]?.enabled))
+          ).join('')}
         </div>
       </div>
 

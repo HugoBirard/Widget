@@ -1,8 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { DEFAULT_WIDGETS } = require('./widget-registry');
+
+const REPLACEABLE_ARRAYS = ['stocks', 'notes', 'stickers', 'shortcuts', 'countdowns', 'profiles'];
 
 function getConfigDir() {
+  if (process.env.ADWAITA_WIDGETS_CONFIG_DIR) {
+    return process.env.ADWAITA_WIDGETS_CONFIG_DIR;
+  }
   const platform = process.platform;
   if (platform === 'win32') {
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
@@ -23,18 +29,13 @@ const DEFAULT_CONFIG = {
   theme: 'dark', // 'dark' | 'light'
   locked: true,  // Locked by default: movable only in Edit Mode
   gameMode: false,
-  autoGameMode: true, // Auto-pause widgets & stickers while a game is running (Valorant, Steam, etc.)
+  autoGameMode: true, // Auto-pause widgets & stickers while a game is running
   snapToGrid: true,   // Magnetic 8px grid & edge alignment in Edit Mode
   modules: {
-    widgets: true,   // Module Widgets (9 widgets bureau)
-    stickers: true   // Module Stickers décoratifs (30 SVG + GIF/images + texte néon)
+    widgets: true,
+    stickers: true
   },
   city: 'Paris',
-  countdowns: [
-    { id: 'cd1', label: 'Soutenance / Rendu EPITA', date: '2027-01-15', color: '#33ccff' },
-    { id: 'cd2', label: 'Vacances d\'hiver',         date: '2027-02-20', color: '#cba6f7' }
-  ],
-  profiles: [],
   stocks: ['NVDA', 'AAPL', 'MSFT', '^GSPC', '^FCHI', 'BTC-USD'],
   notes: [
     { id: 'n1', text: 'Bienvenue sur Hypr / Adwaita Widgets', done: true },
@@ -52,6 +53,11 @@ const DEFAULT_CONFIG = {
     text: 'Rester focus et avancer sur mes projets',
     done: false
   },
+  countdowns: [
+    { id: 'cd1', label: 'Soutenance / Rendu EPITA', date: '2027-01-15', color: '#33ccff' },
+    { id: 'cd2', label: "Vacances d'hiver",         date: '2027-02-20', color: '#cba6f7' }
+  ],
+  profiles: [],
   appearance: {
     style: 'hyprland',    // 'hyprland' | 'arcane' | 'tokyo' | 'adwaita' | 'glass' | 'cyber' | 'minimal'
     shape: 'rounded',     // 'rounded' | 'pill' | 'sharp' | 'cut'
@@ -87,17 +93,7 @@ const DEFAULT_CONFIG = {
       showQuote: true
     }
   },
-  widgets: {
-    clock:    { enabled: true,  x: 22,   y: 44,  width: 332, height: 214 },
-    system:   { enabled: true,  x: 22,   y: 266, width: 332, height: 220 },
-    stocks:   { enabled: true,  x: 22,   y: 494, width: 332, height: 422 },
-    notes:    { enabled: false, x: 1180, y: 44,  width: 332, height: 290 },
-    pomodoro: { enabled: false, x: 820,  y: 44,  width: 310, height: 245 },
-    launcher:  { enabled: false, x: 820,  y: 300, width: 332, height: 205 },
-    quote:     { enabled: false, x: 820,  y: 516, width: 340, height: 190 },
-    media:     { enabled: false, x: 370,  y: 266, width: 332, height: 168 },
-    countdown: { enabled: false, x: 370,  y: 448, width: 332, height: 190 }
-  },
+  widgets: structuredClone(DEFAULT_WIDGETS),
   stickers: [
     {
       id: 'stk-orbit',
@@ -138,19 +134,25 @@ function deepMerge(target, source) {
   return result;
 }
 
-function loadConfig() {
+// Shared patch applier (used by BOTH Electron main.js & Web server.js — zero drift!)
+function applyConfigPatch(current, patch) {
+  const merged = deepMerge(current, patch || {});
+  if (patch && typeof patch === 'object') {
+    for (const key of REPLACEABLE_ARRAYS) {
+      if (Array.isArray(patch[key])) {
+        merged[key] = patch[key];
+      }
+    }
+  }
+  return merged;
+}
+
+function loadConfig(configPath = CONFIG_PATH) {
   try {
-    if (fs.existsSync(CONFIG_PATH)) {
-      const raw = fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^\uFEFF/, '');
+    if (fs.existsSync(configPath)) {
+      const raw = fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
       const parsed = JSON.parse(raw);
-      const merged = deepMerge(DEFAULT_CONFIG, parsed);
-      if (Array.isArray(parsed.stickers)) merged.stickers = parsed.stickers;
-      if (Array.isArray(parsed.stocks)) merged.stocks = parsed.stocks;
-      if (Array.isArray(parsed.notes)) merged.notes = parsed.notes;
-      if (Array.isArray(parsed.shortcuts)) merged.shortcuts = parsed.shortcuts;
-      if (Array.isArray(parsed.countdowns)) merged.countdowns = parsed.countdowns;
-      if (Array.isArray(parsed.profiles)) merged.profiles = parsed.profiles;
-      return merged;
+      return applyConfigPatch(structuredClone(DEFAULT_CONFIG), parsed);
     }
   } catch (err) {
     console.error('[config] Failed to read config, using defaults:', err.message);
@@ -158,10 +160,14 @@ function loadConfig() {
   return structuredClone(DEFAULT_CONFIG);
 }
 
-function saveConfig(config) {
+// Atomic write (tmp + rename) so sudden shutdowns or crashes can NEVER corrupt config.json
+function saveConfig(config, configPath = CONFIG_PATH) {
   try {
-    fs.mkdirSync(CONFIG_DIR, { recursive: true });
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), 'utf8');
+    const dir = path.dirname(configPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${configPath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2), 'utf8');
+    fs.renameSync(tmpPath, configPath);
     return true;
   } catch (err) {
     console.error('[config] Failed to save config:', err.message);
@@ -179,8 +185,10 @@ module.exports = {
   CONFIG_PATH,
   STICKERS_DIR,
   DEFAULT_CONFIG,
+  REPLACEABLE_ARRAYS,
   loadConfig,
   saveConfig,
   ensureStickersDir,
-  deepMerge
+  deepMerge,
+  applyConfigPatch
 };

@@ -1,15 +1,18 @@
 // Zero-dependency standalone web server for universal OS compatibility
-// Works on ANY OS with Node.js + a browser (Windows, Linux, macOS, BSD, ChromeOS, Lively Wallpaper)
+// Full API parity with Electron mode (Windows, Linux, macOS, BSD, ChromeOS, Lively Wallpaper)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, saveConfig, STICKERS_DIR, deepMerge } = require('../shared/config');
+const { loadConfig, saveConfig, STICKERS_DIR, applyConfigPatch } = require('../shared/config');
+const { WIDGET_META, BUILTIN_PROFILES } = require('../shared/widget-registry');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
+const { getMediaStatus, controlMedia } = require('../shared/media');
 
 const PORT = Number(process.env.PORT || 4173);
-const RENDERER_DIR = path.join(__dirname, '..', 'renderer');
+const RENDERER_DIR = path.resolve(__dirname, '..', 'renderer');
+const SHARED_DIR = path.resolve(__dirname, '..', 'shared');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -50,127 +53,267 @@ function readBody(req) {
   });
 }
 
+function isInsideDir(baseDir, targetPath) {
+  const rel = path.relative(baseDir, targetPath);
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
 let config = loadConfig();
 
 function formatWebConfig() {
   return {
     ...config,
+    modules: {
+      widgets: config.modules?.widgets !== false,
+      stickers: config.modules?.stickers !== false
+    },
+    builtinProfiles: BUILTIN_PROFILES,
     stickers: (config.stickers || []).map((s) => ({
       ...s,
-      srcUrl: s.kind === 'image' && s.value && !s.value.startsWith('http') ? `/stickers/${encodeURIComponent(path.basename(s.value))}` : s.value
+      srcUrl: s.kind === 'image' && s.value && !s.value.startsWith('http')
+        ? `/stickers/${encodeURIComponent(path.basename(s.value))}`
+        : s.value
     }))
   };
 }
 
-const server = http.createServer(async (req, res) => {
-  try {
-    const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+function createWebServer() {
+  return http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
 
-    if (url.pathname === '/api/config' && req.method === 'GET') {
-      return sendJson(res, 200, formatWebConfig());
-    }
+      if (url.pathname === '/api/config' && req.method === 'GET') {
+        return sendJson(res, 200, formatWebConfig());
+      }
 
-    if (url.pathname === '/api/config' && req.method === 'POST') {
-      const patch = await readBody(req);
-      config = deepMerge(config, patch);
-      if (Array.isArray(patch.stocks)) config.stocks = patch.stocks;
-      if (Array.isArray(patch.notes)) config.notes = patch.notes;
-      if (Array.isArray(patch.stickers)) config.stickers = patch.stickers;
-      if (Array.isArray(patch.shortcuts)) config.shortcuts = patch.shortcuts;
-      saveConfig(config);
-      return sendJson(res, 200, formatWebConfig());
-    }
-
-    if (url.pathname === '/api/stickers' && req.method === 'POST') {
-      const sticker = await readBody(req);
-      const created = {
-        id: `stk-${Date.now()}`,
-        name: sticker.name || 'Sticker',
-        kind: sticker.kind || 'builtin',
-        value: sticker.value || 'jinx-cloud',
-        anim: sticker.anim || 'bob',
-        finish: sticker.finish || 'vinyl-white',
-        opacity: sticker.opacity ?? 0.95,
-        rotation: Number(sticker.rotation || 0),
-        color: sticker.color || '#ff2e97',
-        color2: sticker.color2 || '#33ccff',
-        glow: Number(sticker.glow ?? 30),
-        speed: Number(sticker.speed ?? 1),
-        flipX: Boolean(sticker.flipX),
-        enabled: true,
-        x: 100,
-        y: 100,
-        width: Number(sticker.size || 140),
-        height: Number(sticker.size || 140)
-      };
-      config.stickers = [...(config.stickers || []), created];
-      saveConfig(config);
-      return sendJson(res, 200, formatWebConfig());
-    }
-
-    if (url.pathname.startsWith('/api/stickers/')) {
-      const id = decodeURIComponent(url.pathname.slice('/api/stickers/'.length));
-      if (req.method === 'PATCH') {
+      if (url.pathname === '/api/config' && req.method === 'POST') {
         const patch = await readBody(req);
-        config.stickers = (config.stickers || []).map((s) => (s.id === id ? { ...s, ...patch } : s));
+        config = applyConfigPatch(config, patch);
         saveConfig(config);
         return sendJson(res, 200, formatWebConfig());
       }
-      if (req.method === 'DELETE') {
-        config.stickers = (config.stickers || []).filter((s) => s.id !== id);
+
+      if (url.pathname === '/api/stickers' && req.method === 'POST') {
+        const sticker = await readBody(req);
+        const created = {
+          id: `stk-${Date.now()}`,
+          name: sticker.name || 'Sticker',
+          kind: sticker.kind || 'builtin',
+          value: sticker.value || 'jinx-cloud',
+          anim: sticker.anim || 'bob',
+          finish: sticker.finish || 'vinyl-white',
+          opacity: sticker.opacity ?? 0.94,
+          rotation: Number(sticker.rotation || 0),
+          color: sticker.color || '#ff2e97',
+          color2: sticker.color2 || '#33ccff',
+          glow: Number(sticker.glow ?? 30),
+          speed: Number(sticker.speed ?? 1),
+          flipX: Boolean(sticker.flipX),
+          cropShape: sticker.cropShape || 'free',
+          reactive: Boolean(sticker.reactive),
+          enabled: true,
+          x: 100,
+          y: 100,
+          width: Number(sticker.size || 140),
+          height: Number(sticker.size || 140)
+        };
+        config.stickers = [...(config.stickers || []), created];
         saveConfig(config);
         return sendJson(res, 200, formatWebConfig());
       }
-    }
 
-    if (url.pathname.startsWith('/stickers/')) {
-      const name = path.basename(decodeURIComponent(url.pathname.slice('/stickers/'.length)));
-      const full = path.resolve(STICKERS_DIR, name);
-      if (full.startsWith(STICKERS_DIR) && fs.existsSync(full)) {
-        const ext = path.extname(full).toLowerCase();
-        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-        return fs.createReadStream(full).pipe(res);
+      if (url.pathname === '/api/stickers/pack' && req.method === 'POST') {
+        const { packId } = await readBody(req);
+        const now = Date.now();
+        const packs = {
+          arcane: [
+            { name: 'Nuage Jinx', kind: 'builtin', value: 'jinx-cloud', anim: 'bob', finish: 'vinyl-white', color: '#ff2e97', color2: '#33ccff', glow: 35, size: 152 },
+            { name: 'Onde Audio', kind: 'builtin', value: 'wave', anim: 'pulse', finish: 'clean', color: '#ff2e97', color2: '#33ccff', glow: 40, size: 220, reactive: true }
+          ],
+          tokyo: [
+            { name: 'Porte Torii', kind: 'builtin', value: 'torii', anim: 'tilt', finish: 'vinyl-white', color: '#7aa2f7', color2: '#bb9af7', glow: 30, size: 152 },
+            { name: 'Lune Croissant', kind: 'builtin', value: 'moon', anim: 'float', finish: 'clean', color: '#bb9af7', color2: '#7dcfff', glow: 35, size: 136 }
+          ],
+          minimal: [
+            { name: 'Anneaux Orbitaux', kind: 'builtin', value: 'orbit', anim: 'spin', finish: 'clean', color: '#33ccff', color2: '#cba6f7', glow: 20, size: 136 }
+          ]
+        };
+        if (packs[packId]) {
+          config.stickers = packs[packId].map((it, i) => ({
+            id: `stk-${now}-${i}`,
+            opacity: 0.94,
+            rotation: 0,
+            speed: 1,
+            flipX: false,
+            cropShape: 'free',
+            reactive: Boolean(it.reactive),
+            enabled: true,
+            x: 100 + i * 40,
+            y: 100,
+            width: it.size,
+            height: it.size,
+            ...it
+          }));
+          saveConfig(config);
+        }
+        return sendJson(res, 200, formatWebConfig());
       }
-      res.writeHead(404);
-      return res.end('Not Found');
+
+      if (url.pathname.startsWith('/api/stickers/')) {
+        const rest = url.pathname.slice('/api/stickers/'.length);
+        const [rawId, action] = rest.split('/');
+        const id = decodeURIComponent(rawId);
+
+        if (action === 'duplicate' && req.method === 'POST') {
+          const src = (config.stickers || []).find((s) => s.id === id);
+          if (src) {
+            config.stickers = [...config.stickers, { ...src, id: `stk-${Date.now()}`, name: `${src.name || 'Sticker'} (copie)` }];
+            saveConfig(config);
+          }
+          return sendJson(res, 200, formatWebConfig());
+        }
+        if (action === 'reorder' && req.method === 'POST') {
+          const { dir } = await readBody(req);
+          const arr = [...(config.stickers || [])];
+          const idx = arr.findIndex((s) => s.id === id);
+          const target = dir === 'up' ? idx - 1 : idx + 1;
+          if (idx !== -1 && target >= 0 && target < arr.length) {
+            [arr[idx], arr[target]] = [arr[target], arr[idx]];
+            config.stickers = arr;
+            saveConfig(config);
+          }
+          return sendJson(res, 200, formatWebConfig());
+        }
+        if (!action && req.method === 'PATCH') {
+          const patch = await readBody(req);
+          config.stickers = (config.stickers || []).map((s) => (s.id === id ? { ...s, ...patch } : s));
+          saveConfig(config);
+          return sendJson(res, 200, formatWebConfig());
+        }
+        if (!action && req.method === 'DELETE') {
+          config.stickers = (config.stickers || []).filter((s) => s.id !== id);
+          saveConfig(config);
+          return sendJson(res, 200, formatWebConfig());
+        }
+      }
+
+      if (url.pathname === '/api/profiles' && req.method === 'POST') {
+        const { name } = await readBody(req);
+        const snap = {
+          id: `prof-${Date.now()}`,
+          name: String(name || '').trim() || `Profil ${(config.profiles || []).length + 1}`,
+          appearance: structuredClone(config.appearance),
+          modules: structuredClone(config.modules || { widgets: true, stickers: true }),
+          widgets: structuredClone(config.widgets),
+          stickers: structuredClone(config.stickers || [])
+        };
+        config.profiles = [...(config.profiles || []), snap];
+        saveConfig(config);
+        return sendJson(res, 200, formatWebConfig());
+      }
+
+      if (url.pathname.startsWith('/api/profiles/')) {
+        const rest = url.pathname.slice('/api/profiles/'.length);
+        const [rawId, action] = rest.split('/');
+        const id = decodeURIComponent(rawId);
+        if (action === 'apply' && req.method === 'POST') {
+          const builtin = BUILTIN_PROFILES.find((p) => p.id === id);
+          if (builtin) {
+            config.appearance = { ...config.appearance, ...builtin.appearance };
+            config.modules = { ...builtin.modules };
+            for (const k of Object.keys(WIDGET_META)) {
+              if (config.widgets[k]) config.widgets[k].enabled = builtin.enabledWidgets.includes(k);
+            }
+            saveConfig(config);
+          } else {
+            const custom = (config.profiles || []).find((p) => p.id === id);
+            if (custom) {
+              if (custom.appearance) config.appearance = { ...config.appearance, ...custom.appearance };
+              if (custom.modules) config.modules = { ...custom.modules };
+              if (custom.widgets) config.widgets = applyConfigPatch(config.widgets, custom.widgets);
+              if (Array.isArray(custom.stickers)) config.stickers = structuredClone(custom.stickers);
+              saveConfig(config);
+            }
+          }
+          return sendJson(res, 200, formatWebConfig());
+        }
+        if (!action && req.method === 'DELETE') {
+          config.profiles = (config.profiles || []).filter((p) => p.id !== id);
+          saveConfig(config);
+          return sendJson(res, 200, formatWebConfig());
+        }
+      }
+
+      if (url.pathname.startsWith('/stickers/')) {
+        const name = path.basename(decodeURIComponent(url.pathname.slice('/stickers/'.length)));
+        const full = path.resolve(STICKERS_DIR, name);
+        if (isInsideDir(STICKERS_DIR, full) && fs.existsSync(full)) {
+          const ext = path.extname(full).toLowerCase();
+          res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+          return fs.createReadStream(full).pipe(res);
+        }
+        res.writeHead(404);
+        return res.end('Not Found');
+      }
+
+      if (url.pathname === '/shared/widget-registry.js') {
+        const regPath = path.join(SHARED_DIR, 'widget-registry.js');
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.js'] });
+        return fs.createReadStream(regPath).pipe(res);
+      }
+
+      if (url.pathname === '/api/stocks') {
+        const symbolsParam = url.searchParams.get('symbols');
+        const force = url.searchParams.get('force') === '1';
+        const symbols = symbolsParam ? symbolsParam.split(',').filter(Boolean) : config.stocks;
+        const quotes = await getQuotes(symbols, force);
+        return sendJson(res, 200, quotes);
+      }
+
+      if (url.pathname === '/api/weather') {
+        const city = url.searchParams.get('city') || config.city;
+        const force = url.searchParams.get('force') === '1';
+        const data = await getWeather(city, force);
+        return sendJson(res, 200, data);
+      }
+
+      if (url.pathname === '/api/system') {
+        return sendJson(res, 200, getSystemStats());
+      }
+
+      if (url.pathname === '/api/media' && req.method === 'GET') {
+        const force = url.searchParams.get('force') === '1';
+        return sendJson(res, 200, await getMediaStatus(force));
+      }
+
+      if (url.pathname === '/api/media/control' && req.method === 'POST') {
+        const { action } = await readBody(req);
+        return sendJson(res, 200, { ok: await controlMedia(action) });
+      }
+
+      const filePath = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
+      const resolved = path.resolve(RENDERER_DIR, filePath);
+      if (!isInsideDir(RENDERER_DIR, resolved) || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+        res.writeHead(404);
+        return res.end('Not Found');
+      }
+
+      const ext = path.extname(resolved).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      fs.createReadStream(resolved).pipe(res);
+    } catch (err) {
+      sendJson(res, 500, { error: err.message });
     }
+  });
+}
 
-    if (url.pathname === '/api/stocks') {
-      const symbolsParam = url.searchParams.get('symbols');
-      const force = url.searchParams.get('force') === '1';
-      const symbols = symbolsParam ? symbolsParam.split(',').filter(Boolean) : config.stocks;
-      const quotes = await getQuotes(symbols, force);
-      return sendJson(res, 200, quotes);
-    }
+if (require.main === module) {
+  const server = createWebServer();
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`\n  Hypr / Adwaita Widgets (Mode Web universel)`);
+    console.log(`  Dashboard : http://127.0.0.1:${PORT}`);
+    console.log(`  Studio    : http://127.0.0.1:${PORT}/?studio=1\n`);
+  });
+}
 
-    if (url.pathname === '/api/weather') {
-      const city = url.searchParams.get('city') || config.city;
-      const force = url.searchParams.get('force') === '1';
-      const data = await getWeather(city, force);
-      return sendJson(res, 200, data);
-    }
-
-    if (url.pathname === '/api/system') {
-      return sendJson(res, 200, getSystemStats());
-    }
-
-    let filePath = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
-    const resolved = path.resolve(RENDERER_DIR, filePath);
-    if (!resolved.startsWith(RENDERER_DIR) || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
-      res.writeHead(404);
-      return res.end('Not Found');
-    }
-
-    const ext = path.extname(resolved).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-    fs.createReadStream(resolved).pipe(res);
-  } catch (err) {
-    sendJson(res, 500, { error: err.message });
-  }
-});
-
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  Hypr / Adwaita Widgets (Mode Web universel)`);
-  console.log(`  Dashboard : http://127.0.0.1:${PORT}`);
-  console.log(`  Studio    : http://127.0.0.1:${PORT}/?studio=1\n`);
-});
+module.exports = { createWebServer };

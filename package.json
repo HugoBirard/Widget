@@ -6,6 +6,7 @@
   "scripts": {
     "start": "electron .",
     "web": "node src/web/server.js",
+    "test": "node --test tests/suite.test.js",
     "build:win": "electron-builder --win",
     "build:linux": "electron-builder --linux",
     "build:mac": "electron-builder --mac"

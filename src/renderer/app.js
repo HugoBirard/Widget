@@ -35,9 +35,20 @@ const api = window.widgetAPI || {
     })).json(),
   deleteSticker: async (id) =>
     (await fetch(`/api/stickers/${encodeURIComponent(id)}`, { method: 'DELETE' })).json(),
-  duplicateSticker: async () => api.getConfig(),
-  reorderSticker: async () => api.getConfig(),
-  applyStickerPack: async () => api.getConfig(),
+  duplicateSticker: async (id) =>
+    (await fetch(`/api/stickers/${encodeURIComponent(id)}/duplicate`, { method: 'POST' })).json(),
+  reorderSticker: async (id, dir) =>
+    (await fetch(`/api/stickers/${encodeURIComponent(id)}/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir })
+    })).json(),
+  applyStickerPack: async (packId) =>
+    (await fetch('/api/stickers/pack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ packId })
+    })).json(),
   getStocks: async (symbols, force = false) => {
     const q = new URLSearchParams();
     if (symbols?.length) q.set('symbols', symbols.join(','));
@@ -51,11 +62,23 @@ const api = window.widgetAPI || {
     return (await fetch(`/api/weather?${q}`)).json();
   },
   getSystem: async () => (await fetch('/api/system')).json(),
-  getMedia: async () => ({ title: 'Mode Web', artist: 'Disponible sur l\'app Desktop', source: '', playing: false }),
-  controlMedia: async () => false,
-  saveProfile: async () => api.getConfig(),
-  applyProfile: async () => api.getConfig(),
-  deleteProfile: async () => api.getConfig(),
+  getMedia: async (force = false) => (await fetch(`/api/media${force ? '?force=1' : ''}`)).json(),
+  controlMedia: async (action) =>
+    (await fetch('/api/media/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action })
+    })).json(),
+  saveProfile: async (name) =>
+    (await fetch('/api/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name })
+    })).json(),
+  applyProfile: async (profileId) =>
+    (await fetch(`/api/profiles/${encodeURIComponent(profileId)}/apply`, { method: 'POST' })).json(),
+  deleteProfile: async (profileId) =>
+    (await fetch(`/api/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' })).json(),
   hideWidget: async () => false,
   toggleModule: async (name, enabled) => {
     if (name === 'widgets' || name === 'stickers') {
@@ -1315,6 +1338,7 @@ async function init() {
 
   // Universal Web Dashboard Mode
   document.body.classList.add('dashboard-mode');
+  const registryIds = (window.WIDGET_REGISTRY || Object.keys(mountMap).map((id) => ({ id }))).map((w) => w.id);
   root.innerHTML = `
     <header class="web-topbar">
       <div class="web-brand">
@@ -1327,27 +1351,14 @@ async function init() {
       </div>
     </header>
     <div class="dashboard-grid">
-      <div id="slot-clock"></div>
-      <div id="slot-stocks"></div>
-      <div id="slot-system"></div>
-      <div id="slot-notes"></div>
-      <div id="slot-pomodoro"></div>
-      <div id="slot-launcher"></div>
-      <div id="slot-quote"></div>
-      <div id="slot-media"></div>
-      <div id="slot-countdown"></div>
+      ${registryIds.map((id) => `<div id="slot-${id}"></div>`).join('')}
     </div>
   `;
 
-  mountClockWidget(document.getElementById('slot-clock'));
-  mountStocksWidget(document.getElementById('slot-stocks'));
-  mountSystemWidget(document.getElementById('slot-system'));
-  mountNotesWidget(document.getElementById('slot-notes'));
-  mountPomodoroWidget(document.getElementById('slot-pomodoro'));
-  mountLauncherWidget(document.getElementById('slot-launcher'));
-  mountQuoteWidget(document.getElementById('slot-quote'));
-  mountMediaWidget(document.getElementById('slot-media'));
-  mountCountdownWidget(document.getElementById('slot-countdown'));
+  for (const id of registryIds) {
+    const slot = document.getElementById(`slot-${id}`);
+    if (slot && mountMap[id]) mountMap[id](slot);
+  }
 
   document.getElementById('open-studio').addEventListener('click', () => api.openStudio('style'));
   const toggleBtn = document.getElementById('theme-toggle');

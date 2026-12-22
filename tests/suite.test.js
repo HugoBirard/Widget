@@ -1,0 +1,187 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// Isolate test config directory so the user's real %APPDATA%/adwaita-widgets/config.json is NEVER touched!
+const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adwaita-widgets-test-'));
+process.env.ADWAITA_WIDGETS_CONFIG_DIR = tmpCfgDir;
+
+const { WIDGET_REGISTRY, WIDGET_META, DEFAULT_WIDGETS, BUILTIN_PROFILES } = require('../src/shared/widget-registry');
+const { DEFAULT_CONFIG, loadConfig, saveConfig, applyConfigPatch } = require('../src/shared/config');
+const { getSystemStats } = require('../src/shared/system');
+const { getWeather } = require('../src/shared/weather');
+const { getQuotes } = require('../src/shared/finance');
+const { getMediaStatus } = require('../src/shared/media');
+const { createAutoGameModeWatcher } = require('../src/modules/gamemode');
+const { createWebServer } = require('../src/web/server');
+
+test.after(() => {
+  try {
+    fs.rmSync(tmpCfgDir, { recursive: true, force: true });
+  } catch {}
+});
+
+test('Widget Registry: single source of truth has 9 valid widgets & built-in profiles', () => {
+  assert.equal(WIDGET_REGISTRY.length, 9);
+  for (const w of WIDGET_REGISTRY) {
+    assert.ok(w.id && w.title);
+    assert.ok(w.minW >= 200 && w.minH >= 120);
+    assert.deepEqual(WIDGET_META[w.id], { title: w.title, minW: w.minW, minH: w.minH });
+    assert.ok(DEFAULT_WIDGETS[w.id]);
+    assert.ok(DEFAULT_CONFIG.widgets[w.id]);
+  }
+  assert.ok(BUILTIN_PROFILES.length >= 3);
+  for (const p of BUILTIN_PROFILES) {
+    for (const id of p.enabledWidgets) {
+      assert.ok(WIDGET_META[id], `Unknown widget ${id} in profile ${p.id}`);
+    }
+  }
+});
+
+test('Config: atomic save/load, BOM stripping, and array patch replacement', () => {
+  const testPath = path.join(tmpCfgDir, 'custom.json');
+  const base = loadConfig(testPath);
+  assert.equal(base.modules.widgets, true);
+  assert.equal(base.modules.stickers, true);
+
+  const patched = applyConfigPatch(base, {
+    city: 'Lyon',
+    modules: { stickers: false },
+    countdowns: [{ id: 'c1', label: 'Exam', date: '2027-05-01', color: '#33ccff' }],
+    notes: [{ id: 'n99', text: 'Only note', done: false }]
+  });
+  assert.equal(patched.city, 'Lyon');
+  assert.equal(patched.modules.widgets, true);
+  assert.equal(patched.modules.stickers, false);
+  assert.equal(patched.countdowns.length, 1);
+  assert.equal(patched.notes.length, 1);
+
+  assert.equal(saveConfig(patched, testPath), true);
+  assert.equal(fs.existsSync(`${testPath}.tmp`), false);
+
+  // Prefix UTF-8 BOM to verify BOM resilience
+  fs.writeFileSync(testPath, '\uFEFF' + fs.readFileSync(testPath, 'utf8'), 'utf8');
+  const reloaded = loadConfig(testPath);
+  assert.equal(reloaded.city, 'Lyon');
+  assert.equal(reloaded.modules.stickers, false);
+  assert.equal(reloaded.countdowns[0].label, 'Exam');
+});
+
+test('System metrics: returns valid CPU, RAM, OS name, uptime', () => {
+  const s = getSystemStats();
+  assert.equal(typeof s.cpuPercent, 'number');
+  assert.ok(s.cpuPercent >= 0 && s.cpuPercent <= 100);
+  assert.ok(s.memTotalGb > 0);
+  assert.ok(s.memPercent >= 0 && s.memPercent <= 100);
+  assert.ok(s.osName.length > 0);
+});
+
+test('Weather API: fetches live 5-day forecast cleanly', async () => {
+  const wx = await getWeather('Paris', true);
+  assert.equal(wx.city, 'Paris');
+  assert.ok(Array.isArray(wx.forecast));
+  assert.equal(wx.forecast.length, 5);
+  assert.equal(typeof wx.forecast[0].max, 'number');
+});
+
+test('Finance API: fetches batched stock & crypto quotes with sparklines', async () => {
+  const quotes = await getQuotes(['NVDA', 'BTC-USD'], true);
+  assert.equal(quotes.length, 2);
+  assert.equal(quotes[0].symbol, 'NVDA');
+  assert.equal(quotes[1].symbol, 'BTC-USD');
+  assert.ok(typeof quotes[0].price === 'number' && quotes[0].price > 0);
+  assert.ok(typeof quotes[1].price === 'number' && quotes[1].price > 0);
+});
+
+test('Media status & Auto Game Mode watcher execute cleanly without errors', async () => {
+  const med = await getMediaStatus(true);
+  assert.equal(typeof med.title, 'string');
+  assert.equal(typeof med.playing, 'boolean');
+  assert.ok(!med.artist.includes('?'), `Encoding bug in media artist: ${med.artist}`);
+
+  let changed = null;
+  const gm = createAutoGameModeWatcher({
+    getConfig: () => ({ autoGameMode: true, gameProcesses: ['nonexistent-game-xyz.exe'] }),
+    onStateChange: (g) => { changed = g; }
+  });
+  await gm.poll();
+  assert.equal(gm.getDetectedGame(), null);
+  assert.equal(changed, null);
+});
+
+test('Web Server: full HTTP API parity & path-traversal protection', async () => {
+  const server = createWebServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // Static files + shared widget registry
+    const idx = await fetch(`${baseUrl}/`);
+    assert.equal(idx.status, 200);
+    const reg = await fetch(`${baseUrl}/shared/widget-registry.js`);
+    assert.equal(reg.status, 200);
+
+    // Path traversal blocked
+    const evil = await fetch(`${baseUrl}/..%2fpackage.json`);
+    assert.equal(evil.status, 404);
+
+    // Config GET & POST
+    const cfgRes = await fetch(`${baseUrl}/api/config`);
+    assert.equal(cfgRes.status, 200);
+    const cfg = await cfgRes.json();
+    assert.ok(Array.isArray(cfg.builtinProfiles));
+
+    // Stickers CRUD + Duplicate + Reorder + Pack
+    const addRes = await fetch(`${baseUrl}/api/stickers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'TestSticker', kind: 'builtin', value: 'torii', cropShape: 'circle', reactive: true })
+    });
+    const afterAdd = await addRes.json();
+    const added = afterAdd.stickers.find((s) => s.name === 'TestSticker');
+    assert.ok(added);
+    assert.equal(added.cropShape, 'circle');
+    assert.equal(added.reactive, true);
+
+    const dupRes = await fetch(`${baseUrl}/api/stickers/${encodeURIComponent(added.id)}/duplicate`, { method: 'POST' });
+    const afterDup = await dupRes.json();
+    assert.equal(afterDup.stickers.length, afterAdd.stickers.length + 1);
+
+    const reordRes = await fetch(`${baseUrl}/api/stickers/${encodeURIComponent(added.id)}/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir: 'up' })
+    });
+    assert.equal(reordRes.status, 200);
+
+    // Profiles Save -> Apply -> Delete
+    const profRes = await fetch(`${baseUrl}/api/profiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'UnitTestProfile' })
+    });
+    const afterProf = await profRes.json();
+    const savedProf = afterProf.profiles.find((p) => p.name === 'UnitTestProfile');
+    assert.ok(savedProf);
+
+    const applyRes = await fetch(`${baseUrl}/api/profiles/builtin-epita/apply`, { method: 'POST' });
+    const afterApply = await applyRes.json();
+    assert.equal(afterApply.appearance.style, 'tokyo');
+    assert.equal(afterApply.modules.stickers, false);
+
+    const delProfRes = await fetch(`${baseUrl}/api/profiles/${encodeURIComponent(savedProf.id)}`, { method: 'DELETE' });
+    const afterDelProf = await delProfRes.json();
+    assert.equal(afterDelProf.profiles.some((p) => p.id === savedProf.id), false);
+
+    // Media & System endpoints
+    const sysRes = await fetch(`${baseUrl}/api/system`);
+    assert.equal(sysRes.status, 200);
+    const medRes = await fetch(`${baseUrl}/api/media`);
+    assert.equal(medRes.status, 200);
+  } finally {
+    server.close();
+  }
+});

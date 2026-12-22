@@ -4,17 +4,7 @@
 // Monitoring PC, Notes & To-Do, Focus & Pomodoro, Raccourcis Rapides, Objectif & Citation.
 // =============================================================================
 
-const WIDGET_META = {
-  clock:     { title: 'Horloge & Météo',         minW: 220, minH: 130 },
-  stocks:    { title: 'Bourse & Crypto',         minW: 230, minH: 160 },
-  system:    { title: 'Monitoring PC',           minW: 220, minH: 130 },
-  notes:     { title: 'Notes & To-Do',           minW: 220, minH: 160 },
-  pomodoro:  { title: 'Focus & Pomodoro',        minW: 230, minH: 185 },
-  launcher:  { title: 'Raccourcis Rapides',      minW: 230, minH: 150 },
-  quote:     { title: 'Objectif & Inspiration',  minW: 230, minH: 145 },
-  media:     { title: 'Lecteur Média / Spotify', minW: 240, minH: 135 },
-  countdown: { title: 'Deadlines & Compteur',    minW: 230, minH: 145 }
-};
+const { WIDGET_META } = require('../../shared/widget-registry');
 
 function createWidgetsModule(ctx) {
   const {

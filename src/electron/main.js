@@ -3,7 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, shell } = require('electron');
-const { loadConfig, saveConfig, ensureStickersDir, STICKERS_DIR, DEFAULT_CONFIG, deepMerge } = require('../shared/config');
+const { loadConfig, saveConfig, ensureStickersDir, STICKERS_DIR, DEFAULT_CONFIG, applyConfigPatch } = require('../shared/config');
+const { BUILTIN_PROFILES } = require('../shared/widget-registry');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
@@ -420,33 +421,6 @@ const autoGameWatcher = createAutoGameModeWatcher({
   }
 });
 
-const BUILTIN_PROFILES = [
-  {
-    id: 'builtin-epita',
-    name: 'EPITA / Focus',
-    builtin: true,
-    appearance: { style: 'tokyo', shape: 'rounded', borderMode: 'thin', accent: '#7aa2f7', bgOpacity: 0.92 },
-    modules: { widgets: true, stickers: false },
-    enabledWidgets: ['clock', 'pomodoro', 'countdown', 'quote']
-  },
-  {
-    id: 'builtin-chill',
-    name: 'Chill / Musique',
-    builtin: true,
-    appearance: { style: 'arcane', shape: 'rounded', borderMode: 'glow', accent: '#ff2e97', bgOpacity: 0.88 },
-    modules: { widgets: true, stickers: true },
-    enabledWidgets: ['clock', 'media', 'quote']
-  },
-  {
-    id: 'builtin-minimal',
-    name: 'Minimaliste',
-    builtin: true,
-    appearance: { style: 'minimal', shape: 'rounded', borderMode: 'none', accent: '#33ccff', bgOpacity: 0.72 },
-    modules: { widgets: true, stickers: false },
-    enabledWidgets: ['clock']
-  }
-];
-
 function getClientState() {
   return {
     ...config,
@@ -773,20 +747,23 @@ function rebuildTrayMenu() {
 ipcMain.handle('get-config', () => getClientState());
 
 ipcMain.handle('update-config', (_event, patch) => {
-  config = deepMerge(config, patch);
-  if (Array.isArray(patch.stocks)) config.stocks = patch.stocks;
-  if (Array.isArray(patch.notes)) config.notes = patch.notes;
-  if (Array.isArray(patch.stickers)) config.stickers = patch.stickers;
-  if (Array.isArray(patch.shortcuts)) config.shortcuts = patch.shortcuts;
-  if (Array.isArray(patch.countdowns)) config.countdowns = patch.countdowns;
-  if (Array.isArray(patch.profiles)) config.profiles = patch.profiles;
+  config = applyConfigPatch(config, patch);
   // Auto-enable widgets module if user explicitly turns on any individual widget
   if (patch.widgets && Object.values(patch.widgets).some((w) => w && w.enabled === true)) {
     if (!config.modules) config.modules = { widgets: true, stickers: true };
     config.modules.widgets = true;
   }
   saveConfig(config);
-  syncWindows();
+  // Only trigger full window creation/Z-order sync when structural keys changed (zero flicker for notes/goals/theme!)
+  const needsWindowSync = Boolean(
+    patch.widgets || patch.stickers || patch.modules || patch.gameMode !== undefined || patch.autoGameMode !== undefined || patch.locked !== undefined
+  );
+  if (needsWindowSync) {
+    syncWindows();
+  } else {
+    broadcastConfig();
+    rebuildTrayMenu();
+  }
   return getClientState();
 });
 
@@ -1029,7 +1006,7 @@ ipcMain.handle('apply-profile', (_event, profileId) => {
   if (custom) {
     if (custom.appearance) config.appearance = { ...config.appearance, ...custom.appearance };
     if (custom.modules) config.modules = { ...custom.modules };
-    if (custom.widgets) config.widgets = deepMerge(config.widgets, custom.widgets);
+    if (custom.widgets) config.widgets = applyConfigPatch(config.widgets, custom.widgets);
     if (Array.isArray(custom.stickers)) config.stickers = structuredClone(custom.stickers);
     saveConfig(config);
     syncWindows();
