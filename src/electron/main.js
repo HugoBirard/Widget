@@ -5,6 +5,7 @@ const { spawn } = require('child_process');
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, shell } = require('electron');
 const { loadConfig, saveConfig, ensureStickersDir, STICKERS_DIR, DEFAULT_CONFIG, applyConfigPatch } = require('../shared/config');
 const { BUILTIN_PROFILES } = require('../shared/widget-registry');
+const stickerBomb = require('../shared/sticker-bomb');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
@@ -1040,6 +1041,22 @@ ipcMain.handle('rename-sticker-group', (_event, { groupIndex, name }) => {
   stickersModule.renameGroup(groupIndex, name);
   broadcastConfig();
   return getClientState();
+});
+
+ipcMain.handle('list-bomb-wallpapers', () => stickerBomb.listWallpapers());
+
+ipcMain.handle('create-sticker-bomb', async (_event, options) => {
+  return await stickerBomb.generateStickerBomb(options || {}, STICKERS_DIR);
+});
+
+ipcMain.handle('apply-bomb-wallpaper', async (_event, fileName) => {
+  return await stickerBomb.applyWallpaperFile(fileName);
+});
+
+ipcMain.handle('open-bomb-folder', () => {
+  stickerBomb.listWallpapers();
+  shell.openPath(stickerBomb.FAVORITES_DIR);
+  return { ok: true };
 });
 
 ipcMain.handle('save-profile', (_event, name) => {

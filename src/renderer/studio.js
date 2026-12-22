@@ -796,6 +796,171 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
    * TAB 3 — STICKERS PRO STUDIO (Sticky Interactive 360° Preview + Cards)
    * ========================================================================= */
   let renamingGroupIdx = null;
+  // État du créateur de Fond Sticker-Bomb personnalisé
+  let bombSelection = []; // [{ id, name, url, srcUrl, localPath }]
+  let bombQuery = '';
+  let bombStyle = 'all';
+  let bombCatalogItems = [];
+  let bombCatalogTotal = 0;
+  let bombLoading = false;
+  let bombGenerating = false;
+  let bombStatus = '';
+  let bombName = 'Mon-Sticker-Bomb';
+  let bombDensity = 'dense';
+  let bombColorMode = 'vivid';
+  let bombWhiteRim = true;
+  let bombWallpapers = [];
+
+  async function refreshBombCatalog() {
+    if (typeof api.queryStickerCatalog !== 'function') return;
+    bombLoading = true;
+    const res = await api.queryStickerCatalog({
+      q: bombQuery,
+      style: bombStyle,
+      license: 'all',
+      animOnly: false,
+      page: 1,
+      pageSize: 36
+    });
+    bombCatalogItems = (res?.items || []).filter((it) => it && it.u && !String(it.u).includes('7tv.app'));
+    bombCatalogTotal = res?.total || bombCatalogItems.length;
+    bombLoading = false;
+    if (stickerView === 'bomb') render();
+  }
+
+  async function refreshBombWallpapers() {
+    if (typeof api.listBombWallpapers !== 'function') return;
+    bombWallpapers = (await api.listBombWallpapers()) || [];
+    if (stickerView === 'bomb') render();
+  }
+
+  function renderStickerBombCreator() {
+    const selectedSet = new Set(bombSelection.map((x) => x.id));
+    const styles = [
+      ['all', 'Tous'],
+      ['bside', 'B-SIDE / Pokémon'],
+      ['valorant', 'Valorant'],
+      ['splatoon', 'Splatoon 3'],
+      ['streetart', 'Street Art']
+    ];
+
+    return `
+      <div class="bomb-creator">
+        <div class="bomb-head">
+          <div>
+            <div class="stk-master-title">🎨 Créateur de Fond Sticker-Bomb (2560×1600)</div>
+            <div class="stk-master-sub">Choisis les stickers que tu veux, puis génère un mur 100 % rempli sans espace vide.</div>
+          </div>
+          <button class="cat-pill" data-act="close-bomb">← Retour</button>
+        </div>
+
+        <!-- SÉLECTION ACTIVE -->
+        <div class="bomb-box">
+          <div class="bomb-row-between">
+            <span class="bomb-lbl">Stickers choisis : <strong>${bombSelection.length}</strong></span>
+            <div class="bomb-quick-btns">
+              <button class="cat-pill" data-bomb-add-active="1" title="Ajoute les stickers image de ton groupe actif">+ Groupe actif</button>
+              <button class="cat-pill" data-bomb-add-favs="1" title="Ajoute tes stickers favoris du catalogue">+ Favoris ★</button>
+              <button class="cat-pill" data-bomb-add-random="30" title="Ajoute 30 stickers du thème filtré ci-dessous">🎲 +30 du thème</button>
+              ${bombSelection.length ? `<button class="cat-pill" data-bomb-clear="1">✕ Vider</button>` : ''}
+            </div>
+          </div>
+          ${
+            bombSelection.length
+              ? `<div class="bomb-selected-strip">
+                  ${bombSelection
+                    .slice(0, 48)
+                    .map(
+                      (s) => `
+                      <button class="bomb-chip" data-bomb-remove="${esc(s.id)}" title="Retirer ${esc(s.name)}">
+                        <img src="${esc(s.thumb || s.srcUrl || s.url)}" alt="" />
+                        <span>✕</span>
+                      </button>`
+                    )
+                    .join('')}
+                  ${bombSelection.length > 48 ? `<span class="bomb-more">+${bombSelection.length - 48} autres</span>` : ''}
+                </div>`
+              : `<div class="bomb-empty-hint">Clique sur des stickers ci-dessous (ou utilise les boutons rapides ci-dessus) pour composer ton fond.</div>`
+          }
+        </div>
+
+        <!-- OPTIONS & BOUTON GÉNÉRER -->
+        <div class="bomb-controls">
+          <input type="text" id="bomb-name-input" class="pro-input" value="${esc(bombName)}" placeholder="Nom du fond..." maxlength="40" />
+          <select id="bomb-density-select" class="pro-select" title="Densité">
+            <option value="normal" ${bombDensity === 'normal' ? 'selected' : ''}>Densité : Normale</option>
+            <option value="dense" ${bombDensity === 'dense' ? 'selected' : ''}>Densité : 0% vide (Recommandé)</option>
+            <option value="ultra" ${bombDensity === 'ultra' ? 'selected' : ''}>Densité : Ultra-Dense</option>
+          </select>
+          <select id="bomb-color-select" class="pro-select" title="Couleurs">
+            <option value="vivid" ${bombColorMode === 'vivid' ? 'selected' : ''}>Couleurs : Vives (Valorant)</option>
+            <option value="neon" ${bombColorMode === 'neon' ? 'selected' : ''}>Couleurs : Néon Boost</option>
+            <option value="natural" ${bombColorMode === 'natural' ? 'selected' : ''}>Couleurs : Naturelles</option>
+          </select>
+          <label class="bomb-check">
+            <input type="checkbox" id="bomb-rim-check" ${bombWhiteRim ? 'checked' : ''} />
+            <span>Contour blanc</span>
+          </label>
+          <button class="pill-btn" data-bomb-generate="apply" ${bombGenerating || !bombSelection.length ? 'disabled' : ''}>
+            ${bombGenerating ? '⏳ Génération HD…' : '🚀 Générer & Appliquer'}
+          </button>
+          <button class="cat-pill" data-bomb-generate="save" ${bombGenerating || !bombSelection.length ? 'disabled' : ''}>💾 Enregistrer</button>
+        </div>
+
+        ${bombStatus ? `<div class="bomb-status">${esc(bombStatus)}</div>` : ''}
+
+        <!-- SÉLECTEUR DU CATALOGUE -->
+        <div class="bomb-picker-bar">
+          <input type="text" id="bomb-search-input" class="pro-input" value="${esc(bombQuery)}" placeholder="Rechercher un sticker (ex: pikachu, jett, graffiti, luffy, splatoon)..." />
+          <div class="bomb-style-pills">
+            ${styles
+              .map(([k, label]) => `<button class="cat-pill ${bombStyle === k ? 'active' : ''}" data-bomb-style="${k}">${label}</button>`)
+              .join('')}
+          </div>
+        </div>
+
+        <div class="bomb-catalog-grid">
+          ${
+            bombLoading
+              ? `<div class="bomb-empty-hint">Chargement des stickers…</div>`
+              : bombCatalogItems
+                  .map((it) => {
+                    const isPicked = selectedSet.has(it.id);
+                    return `
+                      <button class="bomb-pick-tile ${isPicked ? 'picked' : ''}" data-bomb-toggle-cat="${esc(it.id)}" title="${esc(it.n || '')}">
+                        <img src="${esc(it.th || it.u)}" loading="lazy" alt="" />
+                        <span class="bomb-pick-name">${esc(it.n || '')}</span>
+                        ${isPicked ? '<span class="bomb-pick-badge">✓</span>' : ''}
+                      </button>`;
+                  })
+                  .join('')
+          }
+        </div>
+
+        <!-- MES FONDS ENREGISTRÉS (1-CLIC APPLIQUER) -->
+        <div class="bomb-saved-section">
+          <div class="bomb-row-between">
+            <span class="bomb-lbl">Mes fonds Sticker-Bomb (${bombWallpapers.length})</span>
+            <button class="cat-pill" data-bomb-open-folder="1">📂 Ouvrir le dossier</button>
+          </div>
+          <div class="bomb-saved-grid">
+            ${bombWallpapers
+              .map(
+                (wp) => `
+                <div class="bomb-saved-card">
+                  <img src="${esc(wp.srcUrl)}" alt="" />
+                  <div class="bomb-saved-foot">
+                    <span>${esc(wp.name)}</span>
+                    <button class="cat-pill active" data-bomb-apply-wp="${esc(wp.fileName)}">Appliquer</button>
+                  </div>
+                </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   function renderStickersProTab() {
     const stickers = state.stickers || [];
@@ -818,7 +983,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
               <div class="stk-master-title">Mes Stickers</div>
               <div class="stk-master-sub">${stickers.filter((s) => s.enabled !== false).length} actif(s) sur ${stickers.length}</div>
             </div>
-            <button class="pill-btn" data-act="open-creator">+ Ajouter</button>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button class="cat-pill ${stickerView === 'bomb' ? 'active' : ''}" data-act="open-bomb" title="Créer un fond d'écran Sticker-Bomb avec tes stickers">🎨 Fond Bomb</button>
+              <button class="pill-btn" data-act="open-creator">+ Ajouter</button>
+            </div>
           </div>
 
           <div class="stk-pack-bar">
@@ -866,9 +1034,9 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           </div>
         </div>
 
-        <!-- RIGHT DETAIL: CREATOR OR INSPECTOR -->
+        <!-- RIGHT DETAIL: CREATOR, BOMB BUILDER OR INSPECTOR -->
         <div class="stk-detail">
-          ${stickerView === 'create' || !selected ? renderStickerCreator() : renderStickerInspector(selected)}
+          ${stickerView === 'bomb' ? renderStickerBombCreator() : (stickerView === 'create' || !selected ? renderStickerCreator() : renderStickerInspector(selected))}
         </div>
       </div>
     `;
@@ -2155,6 +2323,171 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
+    // --- Actions Créateur de Fond Sticker-Bomb ---
+    if (e.target.closest('[data-act="open-bomb"]')) {
+      stickerView = 'bomb';
+      bombStatus = '';
+      render();
+      refreshBombWallpapers();
+      if (!bombCatalogItems.length) refreshBombCatalog();
+      return;
+    }
+
+    if (e.target.closest('[data-act="close-bomb"]')) {
+      stickerView = selectedStickerId ? 'inspect' : 'create';
+      render();
+      return;
+    }
+
+    const bombStyleBtn = e.target.closest('[data-bomb-style]');
+    if (bombStyleBtn) {
+      bombStyle = bombStyleBtn.dataset.bombStyle;
+      render();
+      refreshBombCatalog();
+      return;
+    }
+
+    const bombToggleBtn = e.target.closest('[data-bomb-toggle-cat]');
+    if (bombToggleBtn) {
+      const id = bombToggleBtn.dataset.bombToggleCat;
+      const existsIdx = bombSelection.findIndex((x) => x.id === id);
+      if (existsIdx >= 0) {
+        bombSelection.splice(existsIdx, 1);
+      } else {
+        const it = bombCatalogItems.find((x) => x.id === id);
+        if (it) bombSelection.push({ id: it.id, name: it.n || 'Sticker', url: it.u, thumb: it.th || it.u });
+      }
+      render();
+      return;
+    }
+
+    const bombRemBtn = e.target.closest('[data-bomb-remove]');
+    if (bombRemBtn) {
+      const id = bombRemBtn.dataset.bombRemove;
+      bombSelection = bombSelection.filter((x) => x.id !== id);
+      render();
+      return;
+    }
+
+    if (e.target.closest('[data-bomb-clear]')) {
+      bombSelection = [];
+      bombStatus = '';
+      render();
+      return;
+    }
+
+    if (e.target.closest('[data-bomb-add-active]')) {
+      const existingIds = new Set(bombSelection.map((x) => x.id));
+      let added = 0;
+      for (const s of state.stickers || []) {
+        if (s.kind === 'image' && (s.srcUrl || s.value) && !existingIds.has(s.id)) {
+          bombSelection.push({ id: s.id, name: s.name || 'Sticker', value: s.value, srcUrl: s.srcUrl, thumb: s.srcUrl });
+          existingIds.add(s.id);
+          added++;
+        }
+      }
+      bombStatus = added ? `✅ ${added} sticker(s) du groupe actif ajouté(s) !` : 'ℹ️ Aucun nouveau sticker image dans le groupe actif.';
+      render();
+      return;
+    }
+
+    if (e.target.closest('[data-bomb-add-favs]')) {
+      const favIds = Array.isArray(state.favoriteCatalog) ? state.favoriteCatalog : [];
+      if (!favIds.length) {
+        bombStatus = 'ℹ️ Tu n’as pas encore de stickers favoris (★) dans le catalogue.';
+        render();
+        return;
+      }
+      const existingIds = new Set(bombSelection.map((x) => x.id));
+      const res = await api.queryStickerCatalog({ favIds, page: 1, pageSize: 120 });
+      let added = 0;
+      for (const it of res?.items || []) {
+        if (it?.u && !existingIds.has(it.id)) {
+          bombSelection.push({ id: it.id, name: it.n || 'Favori', url: it.u, thumb: it.th || it.u });
+          existingIds.add(it.id);
+          added++;
+        }
+      }
+      bombStatus = `✅ ${added} sticker(s) favoris ajouté(s) !`;
+      render();
+      return;
+    }
+
+    const bombRandBtn = e.target.closest('[data-bomb-add-random]');
+    if (bombRandBtn && typeof api.queryStickerCatalog === 'function') {
+      const want = Number(bombRandBtn.dataset.bombAddRandom) || 30;
+      const res = await api.queryStickerCatalog({
+        q: bombQuery,
+        style: bombStyle,
+        license: 'all',
+        animOnly: false,
+        page: 1,
+        pageSize: 180
+      });
+      const pool = (res?.items || []).filter((it) => it?.u && !String(it.u).includes('7tv.app'));
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const existingIds = new Set(bombSelection.map((x) => x.id));
+      let added = 0;
+      for (const it of pool) {
+        if (added >= want) break;
+        if (!existingIds.has(it.id)) {
+          bombSelection.push({ id: it.id, name: it.n || 'Sticker', url: it.u, thumb: it.th || it.u });
+          existingIds.add(it.id);
+          added++;
+        }
+      }
+      bombStatus = `🎲 ${added} stickers ajoutés à ta composition !`;
+      render();
+      return;
+    }
+
+    const bombGenBtn = e.target.closest('[data-bomb-generate]');
+    if (bombGenBtn && typeof api.createStickerBomb === 'function' && !bombGenerating) {
+      const applyNow = bombGenBtn.dataset.bombGenerate === 'apply';
+      bombGenerating = true;
+      bombStatus = '⏳ Téléchargement des stickers et rendu HD 2560×1600 en cours...';
+      render();
+      try {
+        const res = await api.createStickerBomb({
+          name: bombName,
+          items: bombSelection,
+          density: bombDensity,
+          colorMode: bombColorMode,
+          whiteRim: bombWhiteRim,
+          applyNow
+        });
+        if (res?.ok) {
+          bombWallpapers = res.wallpapers || bombWallpapers;
+          bombStatus = applyNow
+            ? `✅ Fond « ${res.fileName} » généré (${res.totalPlaced} stickers) et appliqué sur ton bureau !`
+            : `✅ Fond « ${res.fileName} » enregistré dans Mes-Fonds !`;
+        } else {
+          bombStatus = `❌ ${res?.error || 'Erreur lors de la génération.'}`;
+        }
+      } finally {
+        bombGenerating = false;
+        render();
+      }
+      return;
+    }
+
+    const bombApplyBtn = e.target.closest('[data-bomb-apply-wp]');
+    if (bombApplyBtn && typeof api.applyBombWallpaper === 'function') {
+      const fn = bombApplyBtn.dataset.bombApplyWp;
+      const res = await api.applyBombWallpaper(fn);
+      bombStatus = res?.ok ? `✅ Fond « ${fn} » appliqué sur ton bureau !` : `❌ ${res?.error || 'Impossible d’appliquer ce fond.'}`;
+      render();
+      return;
+    }
+
+    if (e.target.closest('[data-bomb-open-folder]') && typeof api.openBombFolder === 'function') {
+      await api.openBombFolder();
+      return;
+    }
+
     const mScaleBtn = e.target.closest('[data-media-scale]');
     if (mScaleBtn) {
       const pct = Math.max(80, Math.min(220, Number(mScaleBtn.dataset.mediaScale) || 100));
@@ -2583,6 +2916,27 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       api.updateSticker(el.dataset.inspSpeed, { speed: sp, _live: true });
       updateVisualWrapOnly('insp', cur);
     }
+  });
+
+  let bombSearchTimer = null;
+  root.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.id === 'bomb-name-input') { bombName = el.value; return; }
+    if (el.id === 'bomb-search-input') {
+      bombQuery = el.value;
+      clearTimeout(bombSearchTimer);
+      bombSearchTimer = setTimeout(() => refreshBombCatalog(), 220);
+      return;
+    }
+    if (el.id === 'bomb-density-select') { bombDensity = el.value; return; }
+    if (el.id === 'bomb-color-select') { bombColorMode = el.value; return; }
+    if (el.id === 'bomb-rim-check') { bombWhiteRim = Boolean(el.checked); return; }
+  });
+  root.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.id === 'bomb-density-select') { bombDensity = el.value; return; }
+    if (el.id === 'bomb-color-select') { bombColorMode = el.value; return; }
+    if (el.id === 'bomb-rim-check') { bombWhiteRim = Boolean(el.checked); return; }
   });
 
   root.addEventListener('dblclick', (e) => {
