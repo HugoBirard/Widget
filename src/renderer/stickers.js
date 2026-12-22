@@ -580,48 +580,74 @@ window.BUILTIN_STICKERS = [
   }
 ];
 
-function buildStickerFilter(finish, color, glowPct) {
-  const parts = [];
+let stickerFilterSeq = 0;
+
+// Ultra-fast single-pass SVG <feMorphology> contour & optional neon filter.
+// Avoids Chromium's multi-drop-shadow GPU memory explosion while producing a 100% smooth organic outline!
+function buildSvgFilterDef(filterId, finish, color, glowPct, thumb) {
   const strokeCol =
     finish === 'white-outline' ? '#ffffff' :
     finish === 'vinyl-white'   ? '#f8fafc' :
     finish === 'vinyl-color'   ? color :
     finish === 'vinyl-dark'    ? '#0d0d16' : null;
 
-  if (strokeCol) {
-    // Smooth 16-angle circular contour hugging the exact organic silhouette with zero jagged corners
-    const radius = finish === 'white-outline' ? 2.6 : 2.5;
-    const steps = 16;
-    for (let i = 0; i < steps; i++) {
-      const angle = (i * 2 * Math.PI) / steps;
-      const dx = (Math.cos(angle) * radius).toFixed(2);
-      const dy = (Math.sin(angle) * radius).toFixed(2);
-      parts.push(`drop-shadow(${dx}px ${dy}px 0 ${strokeCol})`);
-    }
-    // Only add dark lift shadow on vinyl-* finishes (keep white-outline 100% pure & flat!)
-    if (finish.startsWith('vinyl')) {
-      parts.push('drop-shadow(0 5px 10px rgba(0, 0, 0, 0.5))');
-    }
-  }
+  const g = thumb ? 0 : Math.max(0, Math.min(100, Number(glowPct ?? 0)));
+  if (!strokeCol && g === 0) return null;
 
-  const g = Math.max(0, Math.min(100, Number(glowPct ?? 0)));
+  const radius = thumb ? 1.6 : (finish === 'white-outline' ? 3.0 : 2.8);
+  const safeCol = String(strokeCol || '#ffffff').replace(/[^#a-zA-Z0-9(),.\s]/g, '');
+  const safeGlow = String(color || '#33ccff').replace(/[^#a-zA-Z0-9(),.\s]/g, '');
+  const parts = [];
+  const mergeNodes = [];
+
   if (g > 0) {
-    const r = (g / 100) * 16;
-    parts.push(`drop-shadow(0 0 ${r.toFixed(1)}px ${color})`);
+    const blur = ((g / 100) * 7).toFixed(1);
+    parts.push(
+      `<feMorphology in="SourceAlpha" operator="dilate" radius="${(radius + 1).toFixed(1)}" result="glowBase"/>`,
+      `<feGaussianBlur in="glowBase" stdDeviation="${blur}" result="glowBlur"/>`,
+      `<feFlood flood-color="${safeGlow}" flood-opacity="0.85" result="glowColor"/>`,
+      `<feComposite in="glowColor" in2="glowBlur" operator="in" result="neonGlow"/>`
+    );
+    mergeNodes.push('<feMergeNode in="neonGlow"/>');
   }
 
-  return parts.length ? parts.join(' ') : 'none';
+  if (strokeCol) {
+    parts.push(
+      `<feMorphology in="SourceAlpha" operator="dilate" radius="${radius}" result="dilated"/>`,
+      `<feFlood flood-color="${safeCol}" result="strokeColor"/>`,
+      `<feComposite in="strokeColor" in2="dilated" operator="in" result="outline"/>`
+    );
+    if (!thumb && finish.startsWith('vinyl')) {
+      parts.push(
+        `<feDropShadow in="outline" dx="0" dy="4" stdDeviation="3.5" flood-color="#000000" flood-opacity="0.45" result="outlineShadow"/>`
+      );
+      mergeNodes.push('<feMergeNode in="outlineShadow"/>');
+    } else {
+      mergeNodes.push('<feMergeNode in="outline"/>');
+    }
+  }
+
+  mergeNodes.push('<feMergeNode in="SourceGraphic"/>');
+
+  return `<svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true">
+    <defs>
+      <filter id="${filterId}" x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB">
+        ${parts.join('')}
+        <feMerge>${mergeNodes.join('')}</feMerge>
+      </filter>
+    </defs>
+  </svg>`;
 }
 
 window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   if (!sticker) return '';
   const anim = thumb ? 'none' : (sticker.anim || 'none');
   const rot = thumb ? 0 : Number(sticker.rotation || 0);
-  const op = thumb ? 1 : (sticker.opacity ?? 0.92);
+  const op = thumb ? 1 : (sticker.opacity ?? 0.96);
   const color = sticker.color || '#33ccff';
   const color2 = sticker.color2 || '#ffffff';
   const finish = sticker.finish || 'clean';
-  const glow = thumb ? Math.min(25, Number(sticker.glow ?? 0)) : Number(sticker.glow ?? 0);
+  const glow = thumb ? 0 : Number(sticker.glow ?? 0);
   const speed = Math.max(0.4, Math.min(2.5, Number(sticker.speed ?? 1)));
   const flipX = Boolean(sticker.flipX);
   const cropShape = sticker.cropShape || 'free';
@@ -642,14 +668,15 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
     inner = `<div class="sticker-text-pro" style="--stk-color:${color};--stk-color2:${color2}">${safe}</div>`;
   }
 
-  const filterCss = thumb && (finish === 'white-outline' || finish.startsWith('vinyl'))
-    ? `drop-shadow(1px 0 0 ${finish === 'vinyl-color' ? color : '#ffffff'}) drop-shadow(-1px 0 0 ${finish === 'vinyl-color' ? color : '#ffffff'}) drop-shadow(0 1px 0 ${finish === 'vinyl-color' ? color : '#ffffff'}) drop-shadow(0 -1px 0 ${finish === 'vinyl-color' ? color : '#ffffff'})`
-    : buildStickerFilter(finish, color, glow);
+  const filterId = `stk-flt-${++stickerFilterSeq}`;
+  const filterSvg = buildSvgFilterDef(filterId, finish, color, glow, thumb);
+  const filterCss = filterSvg ? `url(#${filterId})` : 'none';
 
   const stageTransform = `rotate(${rot}deg)${flipX ? ' scaleX(-1)' : ''}`;
   const finishCls = finish === 'glass' ? 'finish-glass' : '';
 
   return `
+    ${filterSvg || ''}
     <div class="sticker-stage ${reactiveCls}" style="opacity:${op}; transform:${stageTransform};">
       <div class="sticker-anim anim-${anim} ${finishCls}" style="--stk-color:${color}; --stk-color2:${color2}; --stk-speed:${speed};">
         <div class="sticker-fx" style="filter:${filterCss};">
