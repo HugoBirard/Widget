@@ -915,6 +915,8 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     if (s === 'bside') return 'B-SIDE';
     if (s === 'valorant') return 'Valorant';
     if (s === 'pixel') return 'Pixel';
+    if (s === 'splatoon') return 'Splatoon 3';
+    if (s === 'streetart') return 'Street Art';
     if (s === 'live') return 'Live';
     return '';
   }

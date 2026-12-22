@@ -204,6 +204,10 @@ test('Web Server: full HTTP API parity & path-traversal protection', async () =>
     assert.ok(typoRes.total >= 1 && typoRes.fuzzy === true, `Expected fuzzy match for pikchu, got ${typoRes.total}`);
     const staticOnly = queryCatalog({ style: 'valorant', animFilter: 'static' });
     assert.ok(staticOnly.items.every((it) => !it.a), 'Static filter must exclude animated stickers');
+    const splatoonRes = queryCatalog({ style: 'splatoon' });
+    assert.ok(splatoonRes.total >= 500, `Expected >= 500 Splatoon 3 stickers, got ${splatoonRes.total}`);
+    const streetRes = queryCatalog({ style: 'streetart' });
+    assert.ok(streetRes.total >= 500, `Expected >= 500 Street Art stickers, got ${streetRes.total}`);
     const surpriseRes = await queryCatalogAsync({ mode: 'random', pageSize: 24 });
     assert.ok(surpriseRes.items.length >= 20, `Expected >= 20 surprise items, got ${surpriseRes.items.length}`);
     const catHttp = await fetch(`${baseUrl}/api/stickers/catalog?style=live&license=Dragon%20Ball&pageSize=12`);

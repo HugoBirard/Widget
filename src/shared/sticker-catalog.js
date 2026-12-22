@@ -39,13 +39,14 @@ const CATALOG_UNIVERSES = [
     label: '★ Populaires',
     chips: [
       { label: 'Tendances 1,7M+', style: 'live', q: '', license: 'Tendances' },
+      { label: 'Splatoon 3',      style: 'splatoon', q: '', license: 'all' },
+      { label: 'Street Art',      style: 'streetart', q: '', license: 'all' },
       { label: 'B-SIDE LABEL',    style: 'bside', q: '', license: 'all' },
       { label: 'Valorant',        style: 'valorant', q: '', license: 'all' },
       { label: 'Pokémon',         style: 'pixel', q: '', license: 'all' },
       { label: 'One Piece',       style: 'all', q: 'luffy', license: 'all' },
       { label: 'Arcane / Jinx',   style: 'live', q: 'jinx', license: 'all' },
-      { label: 'Frieren',         style: 'live', q: 'frieren', license: 'all' },
-      { label: 'Chats',           style: 'all', q: 'chat', license: 'all' }
+      { label: 'Frieren',         style: 'live', q: 'frieren', license: 'all' }
     ]
   },
   {
@@ -71,8 +72,10 @@ const CATALOG_UNIVERSES = [
     id: 'gaming',
     label: '🎮 Jeux',
     chips: [
+      { label: 'Splatoon 3',      style: 'splatoon', q: '', license: 'all' },
       { label: 'Valorant',        style: 'valorant', q: '', license: 'all' },
       { label: 'Pokémon',         style: 'pixel', q: '', license: 'all' },
+      { label: 'Jet Set Radio',   style: 'streetart', q: '', license: 'all' },
       { label: 'Zelda',           style: 'live', q: 'zelda', license: 'all' },
       { label: 'Hollow Knight',   style: 'live', q: 'hollow', license: 'all' },
       { label: 'Minecraft',       style: 'live', q: 'minecraft', license: 'all' },
@@ -81,9 +84,7 @@ const CATALOG_UNIVERSES = [
       { label: 'Elden Ring',      style: 'live', q: 'elden', license: 'all' },
       { label: 'Undertale',       style: 'live', q: 'sans', license: 'all' },
       { label: 'Mario',           style: 'live', q: 'mario', license: 'all' },
-      { label: 'Kirby',           style: 'live', q: 'kirby', license: 'all' },
-      { label: 'Sonic',           style: 'live', q: 'sonic', license: 'all' },
-      { label: 'Star Wars',       style: 'live', q: 'vader', license: 'all' }
+      { label: 'Kirby',           style: 'live', q: 'kirby', license: 'all' }
     ]
   },
   {
@@ -107,14 +108,15 @@ const CATALOG_UNIVERSES = [
     id: 'aesthetic',
     label: '🎨 Styles',
     chips: [
-      { label: 'B-SIDE Japonais', style: 'bside', q: '', license: 'all' },
-      { label: 'Pixel Art Animé', style: 'pixel', q: '', license: 'all' },
-      { label: 'Valorant Animés', style: 'valorant', q: '', license: 'all', animFilter: 'animated' },
-      { label: 'Néon / Cyber',    style: 'live', q: 'neon', license: 'all' },
-      { label: 'Chats & Animaux', style: 'bside', q: '', license: 'Chats & Animaux' },
-      { label: 'Espace & Lune',   style: 'live', q: 'space', license: 'all' },
-      { label: 'Crânes & Rock',   style: 'live', q: 'skull', license: 'all' },
-      { label: 'Sakura & Fleurs', style: 'live', q: 'sakura', license: 'all' }
+      { label: '🎨 Street Art & Graffiti', style: 'streetart', q: '', license: 'all' },
+      { label: '🦑 Splatoon Graffiti',     style: 'splatoon', q: '', license: 'Splatoon Graffiti' },
+      { label: 'B-SIDE Japonais',          style: 'bside', q: '', license: 'all' },
+      { label: 'Pixel Art Animé',          style: 'pixel', q: '', license: 'all' },
+      { label: 'Valorant Animés',          style: 'valorant', q: '', license: 'all', animFilter: 'animated' },
+      { label: 'Néon / Cyber',             style: 'live', q: 'neon', license: 'all' },
+      { label: 'Chats & Animaux',          style: 'bside', q: '', license: 'Chats & Animaux' },
+      { label: 'Espace & Lune',            style: 'live', q: 'space', license: 'all' },
+      { label: 'Crânes & Rock',            style: 'live', q: 'skull', license: 'all' }
     ]
   }
 ];
@@ -218,7 +220,17 @@ const LIVE_QUERY_ALIASES = {
   'samourai': 'samurai',
   'code': 'coding',
   'pc': 'gaming',
-  'travail': 'work'
+  'travail': 'work',
+  'street art': 'graffiti',
+  'streetart': 'graffiti',
+  'tag': 'graffiti',
+  'bombe': 'spray',
+  'urbain': 'graffiti',
+  'splatoon': 'splatoon',
+  'splatoon 3': 'splatoon',
+  'calamar': 'splatoon',
+  'octaling': 'splatoon',
+  'encre': 'splatoon'
 };
 
 // Local bilingual synonym expansion (so typing English OR French finds local French catalog items too)
