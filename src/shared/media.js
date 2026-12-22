@@ -87,7 +87,7 @@ async function resolveArtwork(artist, title, album, nativeUrl = '') {
     const best =
       (wantAlb && dz.data.find((d) => String(d.album?.title || '').toLowerCase().includes(wantAlb))) ||
       dz.data[0];
-    foundUrl = best?.album?.cover_big || best?.album?.cover_medium || '';
+    foundUrl = best?.album?.cover_xl || best?.album?.cover_big || best?.album?.cover_medium || '';
     if (!foundAlbum && best?.album?.title) foundAlbum = best.album.title;
   }
 

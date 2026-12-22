@@ -582,9 +582,9 @@ window.BUILTIN_STICKERS = [
 
 let stickerFilterSeq = 0;
 
-// Ultra-fast single-pass SVG <feMorphology> contour & optional neon filter.
+// Ultra-fast single-pass SVG <feMorphology> contour, optional GPU HD sharpen & neon filter.
 // Avoids Chromium's multi-drop-shadow GPU memory explosion while producing a 100% smooth organic outline!
-function buildSvgFilterDef(filterId, finish, color, glowPct, thumb) {
+function buildSvgFilterDef(filterId, finish, color, glowPct, thumb, sharpenLevel = 0) {
   const strokeCol =
     finish === 'white-outline' ? '#ffffff' :
     finish === 'vinyl-white'   ? '#f8fafc' :
@@ -592,13 +592,26 @@ function buildSvgFilterDef(filterId, finish, color, glowPct, thumb) {
     finish === 'vinyl-dark'    ? '#0d0d16' : null;
 
   const g = thumb ? 0 : Math.max(0, Math.min(100, Number(glowPct ?? 0)));
-  if (!strokeCol && g === 0) return null;
+  const sh = thumb ? 0 : sharpenLevel;
+  if (!strokeCol && g === 0 && sh === 0) return null;
 
   const radius = thumb ? 1.6 : (finish === 'white-outline' ? 3.0 : 2.8);
   const safeCol = String(strokeCol || '#ffffff').replace(/[^#a-zA-Z0-9(),.\s]/g, '');
   const safeGlow = String(color || '#33ccff').replace(/[^#a-zA-Z0-9(),.\s]/g, '');
   const parts = [];
   const mergeNodes = [];
+  let graphicIn = 'SourceGraphic';
+
+  if (sh > 0) {
+    // Edge-preserving GPU unsharp mask (preserveAlpha="true" keeps transparent edges 100% clean!)
+    const k = sh >= 2 ? -0.45 : -0.24;
+    const center = (1 - 4 * k).toFixed(2);
+    const ks = k.toFixed(2);
+    parts.push(
+      `<feConvolveMatrix in="SourceGraphic" order="3" kernelMatrix="0 ${ks} 0 ${ks} ${center} ${ks} 0 ${ks} 0" preserveAlpha="true" result="sharpGraphic"/>`
+    );
+    graphicIn = 'sharpGraphic';
+  }
 
   if (g > 0) {
     const blur = ((g / 100) * 7).toFixed(1);
@@ -627,7 +640,7 @@ function buildSvgFilterDef(filterId, finish, color, glowPct, thumb) {
     }
   }
 
-  mergeNodes.push('<feMergeNode in="SourceGraphic"/>');
+  mergeNodes.push(`<feMergeNode in="${graphicIn}"/>`);
 
   return `<svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true">
     <defs>
@@ -653,6 +666,17 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   const flipY = Boolean(sticker.flipY);
   const cropShape = sticker.cropShape || 'free';
   const reactiveCls = sticker.reactive ? 'stk-reactive' : '';
+  const sharpness = sticker.sharpness || (sticker.pixelated ? 'pixel' : 'auto');
+  const isPixel = sharpness === 'pixel' || (sharpness === 'auto' && Boolean(sticker.pixelated));
+  const winSize = Math.max(Number(sticker.width || 0), Number(sticker.height || 0));
+  const sharpenLevel =
+    sticker.kind !== 'image' || isPixel || sharpness === 'smooth'
+      ? 0
+      : sharpness === 'hd'
+      ? 2
+      : winSize >= 220
+      ? 1
+      : 0;
 
   let inner = '';
   if (sticker.kind === 'builtin') {
@@ -660,7 +684,7 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
     inner = preset.svg(color, color2);
   } else if (sticker.kind === 'image') {
     const src = sticker.srcUrl || sticker.value || '';
-    const pixCls = sticker.pixelated ? ' is-pixelated' : '';
+    const pixCls = isPixel ? ' is-pixelated' : (sharpness === 'hd' || sharpenLevel > 0 ? ' is-crisp-hd' : '');
     inner = `<img class="sticker-img crop-${cropShape}${pixCls}" src="${src}" alt="" draggable="false" />`;
   } else if (sticker.kind === 'text') {
     const safe = String(sticker.value || 'CYBER // 26')
@@ -671,7 +695,7 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   }
 
   const filterId = `stk-flt-${++stickerFilterSeq}`;
-  const filterSvg = buildSvgFilterDef(filterId, finish, color, glow, thumb);
+  const filterSvg = buildSvgFilterDef(filterId, finish, color, glow, thumb, sharpenLevel);
   const filterCss = filterSvg ? `url(#${filterId})` : 'none';
 
   const stageTransform = `rotate(${rot}deg)${flipX ? ' scaleX(-1)' : ''}${flipY ? ' scaleY(-1)' : ''}`;

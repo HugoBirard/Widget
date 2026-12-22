@@ -200,9 +200,13 @@ function createStickersModule(ctx) {
     const libDest = path.join(ensureLibraryDir(), libName);
 
     // Download once into local Pictures/Stickers (reused offline forever afterwards!)
+    // Upgrade Shopify / B-SIDE LABEL images to 1200px HD on download so enlarging stays razor-sharp!
+    const downloadUrl = /cdn\.shopify\.com/i.test(item.u)
+      ? item.u.replace(/([?&])width=\d+/i, '$1width=1200')
+      : item.u;
     if (!fs.existsSync(libDest)) {
       try {
-        const res = await fetch(item.u, { headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' } });
+        const res = await fetch(downloadUrl, { headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' } });
         if (!res.ok) return null;
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.length < 100) return null;

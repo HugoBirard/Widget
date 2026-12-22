@@ -496,8 +496,30 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const cover = med.coverStyle || 'vinyl';
       const canSpin = isVinyl || cover === 'vinyl' || cover === 'sleeve';
       const spinOn = med.spinCover !== false;
+      const baseW = isVinyl ? 264 : 328;
+      const baseH = isVinyl ? 300 : 178;
+      const curW = Number(state.widgets?.media?.width || baseW);
+      const scalePct = Math.max(80, Math.min(220, Math.round((curW / baseW) * 100)));
 
       bodyHtml = `
+        <div class="control-block" style="margin-bottom:14px;">
+          <div class="slider-head">
+            <span class="studio-label" style="margin:0;">Taille du widget Musique</span>
+            <span class="slider-val" id="media-scale-val">${scalePct}% (${curW} px)</span>
+          </div>
+          <input class="studio-range" type="range" min="80" max="220" step="5" value="${scalePct}" data-act="media-scale" />
+          <div class="mini-preset-row">
+            ${[
+              { label: 'S',  pct: 85 },
+              { label: 'M',  pct: 100 },
+              { label: 'L',  pct: 140 },
+              { label: 'XL', pct: 185 }
+            ].map(
+              (mp) => `<button class="mini-chip ${Math.abs(scalePct - mp.pct) <= 8 ? 'selected' : ''}" data-media-scale="${mp.pct}">${mp.label} (${mp.pct}%)</button>`
+            ).join('')}
+          </div>
+        </div>
+
         <div class="two-col" style="margin-bottom:12px;">
           <div>
             <div class="studio-label">Mode d'affichage</div>
@@ -1380,17 +1402,32 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
           ${
             s.kind === 'image'
-              ? `<div style="margin-top:12px;">
-                  <div class="studio-label">Masque de recadrage</div>
-                  <div class="pill-row">
-                    ${[
-                      { id: 'free', label: 'Libre' },
-                      { id: 'rounded', label: 'Arrondi' },
-                      { id: 'circle', label: 'Rond' },
-                      { id: 'hex', label: 'Hexagone' }
-                    ].map(
-                      (m) => `<button class="seg-btn ${(s.cropShape || 'free') === m.id ? 'selected' : ''}" data-insp-crop="${m.id}">${m.label}</button>`
-                    ).join('')}
+              ? `<div class="two-col" style="margin-top:12px;">
+                  <div>
+                    <div class="studio-label">Qualité & Netteté</div>
+                    <div class="pill-row">
+                      ${[
+                        { id: 'auto',   label: 'Auto HD' },
+                        { id: 'hd',     label: 'Netteté +' },
+                        { id: 'pixel',  label: 'Pixel Art' },
+                        { id: 'smooth', label: 'Doux' }
+                      ].map(
+                        (sh) => `<button class="seg-btn ${(s.sharpness || (s.pixelated ? 'pixel' : 'auto')) === sh.id ? 'selected' : ''}" data-insp-sharp="${sh.id}">${sh.label}</button>`
+                      ).join('')}
+                    </div>
+                  </div>
+                  <div>
+                    <div class="studio-label">Masque de recadrage</div>
+                    <div class="pill-row">
+                      ${[
+                        { id: 'free', label: 'Libre' },
+                        { id: 'rounded', label: 'Arrondi' },
+                        { id: 'circle', label: 'Rond' },
+                        { id: 'hex', label: 'Hexagone' }
+                      ].map(
+                        (m) => `<button class="seg-btn ${(s.cropShape || 'free') === m.id ? 'selected' : ''}" data-insp-crop="${m.id}">${m.label}</button>`
+                      ).join('')}
+                    </div>
                   </div>
                 </div>`
               : ''
@@ -2059,6 +2096,25 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
+    const mScaleBtn = e.target.closest('[data-media-scale]');
+    if (mScaleBtn) {
+      const pct = Math.max(80, Math.min(220, Number(mScaleBtn.dataset.mediaScale) || 100));
+      const isVinyl = (state.display?.media?.layout || 'vinyl') === 'vinyl';
+      const w = Math.round((isVinyl ? 264 : 328) * (pct / 100));
+      const h = Math.round((isVinyl ? 300 : 178) * (pct / 100));
+      state = await api.updateConfig({ widgets: { media: { width: w, height: h, enabled: true } } });
+      render();
+      return;
+    }
+
+    const sharpBtn = e.target.closest('[data-insp-sharp]');
+    if (sharpBtn && selectedStickerId) {
+      const sh = sharpBtn.dataset.inspSharp;
+      state = await api.updateSticker(selectedStickerId, { sharpness: sh, pixelated: sh === 'pixel' });
+      render();
+      return;
+    }
+
     const cropBtn = e.target.closest('[data-insp-crop]');
     if (cropBtn && selectedStickerId) {
       state = await api.updateSticker(selectedStickerId, { cropShape: cropBtn.dataset.inspCrop });
@@ -2224,6 +2280,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       render();
       return;
     }
+    if (el.dataset.act === 'media-scale') {
+      const pct = Math.max(80, Math.min(220, Number(el.value) || 100));
+      const isVinyl = (state.display?.media?.layout || 'vinyl') === 'vinyl';
+      const w = Math.round((isVinyl ? 264 : 328) * (pct / 100));
+      const h = Math.round((isVinyl ? 300 : 178) * (pct / 100));
+      state = await api.updateConfig({ widgets: { media: { width: w, height: h, enabled: true } } });
+      render();
+      return;
+    }
     if (el.dataset.act === 'accent-picker') {
       state = await api.updateConfig({ appearance: { accent: el.value } });
       render();
@@ -2346,6 +2411,14 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         updateVisualWrapOnly('insp', cur);
         api.updateSticker(selectedStickerId, { color: el.value, _live: true });
       }
+      return;
+    }
+    if (el.dataset.act === 'media-scale') {
+      const pct = Math.max(80, Math.min(220, Number(el.value) || 100));
+      const isVinyl = (state.display?.media?.layout || 'vinyl') === 'vinyl';
+      const w = Math.round((isVinyl ? 264 : 328) * (pct / 100));
+      const lbl = document.getElementById('media-scale-val');
+      if (lbl) lbl.textContent = `${pct}% (${w} px)`;
       return;
     }
     if (el.dataset.act === 'bg-opacity') {

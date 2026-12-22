@@ -1293,6 +1293,24 @@ function mountMediaWidget(container) {
     }
   };
 
+  const updateMediaScale = () => {
+    const rect = cardEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const isVinyl = (state.display?.media?.layout || 'vinyl') === 'vinyl';
+    const rawScale = isVinyl
+      ? Math.min(rect.width / 256, rect.height / 292)
+      : Math.min(rect.width / 320, rect.height / 172);
+    const scale = Math.max(0.75, Math.min(2.6, rawScale));
+    const textScale = Math.max(0.85, Math.min(1.65, 1 + (scale - 1) * 0.55));
+    cardEl.style.setProperty('--media-scale', scale.toFixed(3));
+    cardEl.style.setProperty('--media-text-scale', textScale.toFixed(3));
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(updateMediaScale).observe(cardEl);
+  }
+  window.addEventListener('resize', updateMediaScale);
+
   const applyView = () => {
     const d = state.display?.media || {};
     const info = lastInfo || { title: 'Aucune lecture', artist: 'Lance Spotify ou YouTube', album: '', source: '', playing: false, position: 0, duration: 0, artworkUrl: '' };
@@ -1382,6 +1400,7 @@ function mountMediaWidget(container) {
     }
 
     updateProgressUi();
+    updateMediaScale();
   };
 
   const loadMedia = async (force = false) => {
@@ -1556,7 +1575,7 @@ function mountSingleSticker(container, stickerId) {
       return;
     }
     const rot = normalizeAngle(stk.rotation || 0);
-    const sig = JSON.stringify([stk.kind, stk.value, stk.srcUrl, stk.anim, stk.finish, stk.color, stk.color2, stk.glow, stk.speed, stk.cropShape, stk.reactive]);
+    const sig = JSON.stringify([stk.kind, stk.value, stk.srcUrl, stk.anim, stk.finish, stk.color, stk.color2, stk.glow, stk.speed, stk.cropShape, stk.reactive, stk.sharpness, stk.pixelated, (stk.width || 0) >= 220]);
     const existingStage = container.querySelector('.sticker-stage');
 
     if (existingStage && sig === lastVisualSig) {
