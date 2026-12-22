@@ -39,21 +39,22 @@
       "package.json"
     ],
     "win": {
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "signAndEditExecutable": false,
       "target": [
         "nsis",
-        "portable"
+        "zip"
       ]
     },
     "linux": {
       "icon": "build/icon.png",
       "category": "Utility",
       "maintainer": "HugoBirard <HugoBirard@users.noreply.github.com>",
+      "synopsis": "Hypr / Adwaita Desktop Widgets & Stickers",
       "target": [
         "AppImage",
-        "rpm",
-        "deb"
+        "deb",
+        "rpm"
       ]
     },
     "mac": {
@@ -61,7 +62,6 @@
       "category": "public.app-category.utilities",
       "identity": null,
       "target": [
-        "dmg",
         "zip"
       ]
     }
