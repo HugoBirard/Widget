@@ -21,6 +21,9 @@ const api = window.widgetAPI || {
   setInputFocus: async () => false,
   openStudio: async () => { window.location.search = '?studio=1'; },
   pickStickerImage: async () => null,
+  listStickerLibrary: async () => [],
+  addLibrarySticker: async () => api.getConfig(),
+  openStickerFolder: async () => '',
   addSticker: async (sticker) =>
     (await fetch('/api/stickers', {
       method: 'POST',

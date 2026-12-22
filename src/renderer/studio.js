@@ -428,16 +428,41 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       <div class="stk-detail-head">
         <div class="stk-detail-title">Nouveau sticker</div>
         <div class="seg-group">
+          <button class="seg-chip ${creatorMode === 'library' ? 'active' : ''}" data-cmode="library">Dossier (${(state.stickerLibrary || []).length})</button>
           <button class="seg-chip ${creatorMode === 'builtin' ? 'active' : ''}" data-cmode="builtin">Vectoriels (${window.BUILTIN_STICKERS.length})</button>
           <button class="seg-chip ${creatorMode === 'image' ? 'active' : ''}" data-cmode="image">Image / GIF</button>
           <button class="seg-chip ${creatorMode === 'text' ? 'active' : ''}" data-cmode="text">Typo</button>
         </div>
       </div>
 
+      ${
+        creatorMode === 'library'
+          ? `<div class="studio-section">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;">
+                <div>
+                  <div class="studio-label" style="margin:0;">Collection Pop-Art & Dossier dédié</div>
+                  <div style="font-size:11px;color:var(--text-muted);">${esc(state.stickerLibraryDir || 'Pictures/Stickers')} — clique sur un sticker pour l'ajouter !</div>
+                </div>
+                <button class="seg-btn" data-act="open-stk-folder">📂 Ouvrir le dossier</button>
+              </div>
+              <div class="pro-preset-grid">
+                ${(state.stickerLibrary || []).length
+                  ? (state.stickerLibrary || []).map(
+                      (item) => `
+                      <button class="pro-preset-tile" data-add-lib-stk="${esc(item.fileName)}" title="Ajouter ${esc(item.name)} sur le bureau">
+                        <div class="pro-preset-svg"><img src="${esc(item.srcUrl)}" alt="" style="width:100%;height:100%;object-fit:contain;" /></div>
+                        <span>${esc(item.name)}</span>
+                      </button>`
+                    ).join('')
+                  : `<div class="empty-state" style="grid-column:1/-1;">Dépose tes PNG/GIF dans le dossier dédié puis clique dessus ici.</div>`}
+              </div>
+            </div>`
+          : `
       <!-- Live animated preview stage -->
       <div class="preview-stage" id="creator-preview">
         <div class="preview-inner">${window.renderStickerVisual(previewObj)}</div>
-      </div>
+      </div>`
+      }
 
       ${
         creatorMode === 'builtin'
@@ -482,7 +507,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           : ''
       }
 
-      <div class="studio-section">
+      ${
+        creatorMode === 'library'
+          ? ''
+          : `<div class="studio-section">
         <div class="studio-label">Finition & Contour Autocollant</div>
         <div class="pill-row">
           ${FINISHES.map(
@@ -549,7 +577,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
       <div class="stk-detail-actions">
         <button class="pill-btn wide" data-act="confirm-create-sticker" ${canAdd ? '' : 'disabled'}>Ajouter sur le bureau</button>
-      </div>
+      </div>`}
     `;
   }
 
@@ -576,7 +604,10 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         <div class="preview-inner">${window.renderStickerVisual(s)}</div>
       </div>
 
-      <div class="studio-section">
+      ${
+        creatorMode === 'library'
+          ? ''
+          : `<div class="studio-section">
         <div class="studio-label">Finition & Contour Autocollant</div>
         <div class="pill-row">
           ${FINISHES.map(
@@ -847,6 +878,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
+    const addLibBtn = e.target.closest('[data-add-lib-stk]');
+    if (addLibBtn && typeof api.addLibrarySticker === 'function') {
+      state = await api.addLibrarySticker(addLibBtn.dataset.addLibStk);
+      selectedStickerId = state.stickers?.[state.stickers.length - 1]?.id || null;
+      stickerView = 'inspect';
+      render();
+      return;
+    }
+
     const applyProf = e.target.closest('[data-apply-profile]');
     if (applyProf && typeof api.applyProfile === 'function') {
       state = await api.applyProfile(applyProf.dataset.applyProfile);
@@ -894,6 +934,8 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const name = inp ? inp.value.trim() : '';
       state = await api.saveProfile(name || 'Mon Setup Perso');
       render();
+    } else if (act === 'open-stk-folder' && typeof api.openStickerFolder === 'function') {
+      api.openStickerFolder();
     } else if (act === 'pick-image') {
       const res = await api.pickStickerImage();
       if (res) {

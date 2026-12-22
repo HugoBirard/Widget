@@ -435,6 +435,8 @@ function getClientState() {
     visualMode: visuelModule.getMode(),
     visualAvailable: visuelModule.isAvailable(),
     stickers: stickersModule.resolveUrls(config.stickers),
+    stickerLibrary: stickersModule.listLibrary(),
+    stickerLibraryDir: stickersModule.libraryDir,
     peekMode,
     peekShortcut: PEEK_SHORTCUT
   };
@@ -935,6 +937,16 @@ ipcMain.handle('open-studio', (_event, tab = 'style') => {
 });
 
 ipcMain.handle('pick-sticker-image', () => stickersModule.pickImage());
+
+ipcMain.handle('list-sticker-library', () => stickersModule.listLibrary());
+
+ipcMain.handle('add-library-sticker', (_event, fileName) => {
+  stickersModule.importFromLibrary(fileName);
+  syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('open-sticker-folder', () => stickersModule.openLibraryFolder());
 
 ipcMain.handle('add-sticker', (_event, sticker) => {
   stickersModule.add(sticker);

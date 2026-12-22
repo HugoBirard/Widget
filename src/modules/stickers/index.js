@@ -6,8 +6,12 @@
 
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { pathToFileURL } = require('url');
-const { dialog, screen } = require('electron');
+const { dialog, screen, shell } = require('electron');
+
+const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
+const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
 
 function createStickersModule(ctx) {
   const {
@@ -122,9 +126,73 @@ function createStickersModule(ctx) {
     }
   }
 
+  function ensureLibraryDir() {
+    fs.mkdirSync(STICKER_LIBRARY_DIR, { recursive: true });
+    return STICKER_LIBRARY_DIR;
+  }
+
+  function listLibrary() {
+    ensureLibraryDir();
+    try {
+      return fs
+        .readdirSync(STICKER_LIBRARY_DIR)
+        .filter((f) => IMAGE_EXTS.has(path.extname(f).toLowerCase()))
+        .sort()
+        .map((fileName) => {
+          const fullPath = path.join(STICKER_LIBRARY_DIR, fileName);
+          const cleanName = path
+            .basename(fileName, path.extname(fileName))
+            .replace(/^\d+[-_\s]*/, '')
+            .replace(/[-_]+/g, ' ')
+            .replace(/\b\w/g, (m) => m.toUpperCase());
+          return {
+            fileName,
+            name: cleanName || fileName,
+            srcUrl: pathToFileURL(fullPath).href
+          };
+        });
+    } catch {
+      return [];
+    }
+  }
+
+  function importFromLibrary(fileName) {
+    const safeName = path.basename(String(fileName || ''));
+    const src = path.join(STICKER_LIBRARY_DIR, safeName);
+    if (!safeName || !fs.existsSync(src)) return null;
+    const ext = path.extname(safeName) || '.png';
+    const base = path.basename(safeName, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
+    const destName = `${base}-${Date.now()}${ext}`;
+    const dest = path.join(ensureStickersDir(), destName);
+    fs.copyFileSync(src, dest);
+    const displayName = path
+      .basename(safeName, ext)
+      .replace(/^\d+[-_\s]*/, '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\b\w/g, (m) => m.toUpperCase());
+    return add({
+      name: displayName || 'Sticker',
+      kind: 'image',
+      value: destName,
+      anim: 'bob',
+      finish: 'clean',
+      glow: 15,
+      size: 160,
+      opacity: 0.98
+    });
+  }
+
+  function openLibraryFolder() {
+    ensureLibraryDir();
+    shell.openPath(STICKER_LIBRARY_DIR);
+    return STICKER_LIBRARY_DIR;
+  }
+
   async function pickImage() {
+    ensureLibraryDir();
     const res = await dialog.showOpenDialog(getStudioWindow() || undefined, {
       title: 'Choisir une image ou un GIF animé pour le sticker',
+      defaultPath: STICKER_LIBRARY_DIR,
       properties: ['openFile'],
       filters: [
         { name: 'Images & GIF animés', extensions: ['png', 'gif', 'webp', 'svg', 'jpg', 'jpeg', 'apng'] }
@@ -311,6 +379,10 @@ function createStickersModule(ctx) {
     sync,
     broadcast,
     pickImage,
+    listLibrary,
+    importFromLibrary,
+    openLibraryFolder,
+    libraryDir: STICKER_LIBRARY_DIR,
     add,
     update,
     remove,
