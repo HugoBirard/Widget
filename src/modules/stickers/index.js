@@ -229,6 +229,7 @@ function createStickersModule(ctx) {
       glow: Number(sticker.glow ?? 0),
       speed: Number(sticker.speed ?? 1),
       flipX: Boolean(sticker.flipX),
+      flipY: Boolean(sticker.flipY),
       cropShape: sticker.cropShape || 'free',
       reactive: Boolean(sticker.reactive),
       enabled: true,

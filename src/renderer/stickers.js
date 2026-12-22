@@ -650,6 +650,7 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   const glow = thumb ? 0 : Number(sticker.glow ?? 0);
   const speed = Math.max(0.4, Math.min(2.5, Number(sticker.speed ?? 1)));
   const flipX = Boolean(sticker.flipX);
+  const flipY = Boolean(sticker.flipY);
   const cropShape = sticker.cropShape || 'free';
   const reactiveCls = sticker.reactive ? 'stk-reactive' : '';
 
@@ -672,7 +673,7 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
   const filterSvg = buildSvgFilterDef(filterId, finish, color, glow, thumb);
   const filterCss = filterSvg ? `url(#${filterId})` : 'none';
 
-  const stageTransform = `rotate(${rot}deg)${flipX ? ' scaleX(-1)' : ''}`;
+  const stageTransform = `rotate(${rot}deg)${flipX ? ' scaleX(-1)' : ''}${flipY ? ' scaleY(-1)' : ''}`;
   const finishCls = finish === 'glass' ? 'finish-glass' : '';
 
   return `

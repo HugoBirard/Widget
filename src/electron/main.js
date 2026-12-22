@@ -466,18 +466,18 @@ function openStudioWindow(tab = 'stickers') {
   }
 
   const display = screen.getPrimaryDisplay().workArea;
-  const width = 960;
-  const height = 700;
+  const width = Math.min(1080, display.width - 40);
+  const height = Math.min(760, display.height - 40);
   studioWin = new BrowserWindow({
     x: Math.round(display.x + (display.width - width) / 2),
     y: Math.round(display.y + (display.height - height) / 2),
     width,
     height,
-    minWidth: 780,
-    minHeight: 580,
+    minWidth: 860,
+    minHeight: 600,
     show: false,
-    title: 'Studio — Visuel · Widgets · Stickers',
-    backgroundColor: '#11111b',
+    title: 'Hypr Studio — Visuel · Widgets · Stickers',
+    backgroundColor: '#0c0d14',
     autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'renderer', 'assets', 'icon.png'),
     webPreferences: {
