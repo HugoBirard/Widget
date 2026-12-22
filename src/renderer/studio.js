@@ -795,8 +795,18 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   /* =========================================================================
    * TAB 3 — STICKERS PRO STUDIO (Sticky Interactive 360° Preview + Cards)
    * ========================================================================= */
+  let renamingGroupIdx = null;
+
   function renderStickersProTab() {
     const stickers = state.stickers || [];
+    const groups = Array.isArray(state.stickerGroups) && state.stickerGroups.length === 3
+      ? state.stickerGroups
+      : [
+          { id: 'grp-1', name: 'Groupe 1', stickers: stickers },
+          { id: 'grp-2', name: 'Groupe 2', stickers: [] },
+          { id: 'grp-3', name: 'Groupe 3', stickers: [] }
+        ];
+    const activeGrp = Number.isInteger(state.activeStickerGroup) ? state.activeStickerGroup : 0;
     const selected = getSelectedSticker();
 
     return `
@@ -812,11 +822,24 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           </div>
 
           <div class="stk-pack-bar">
-            <span class="stk-pack-lbl">Packs :</span>
-            <button class="cat-pill" data-apply-pack="arcane">Arcane</button>
-            <button class="cat-pill" data-apply-pack="tokyo">Tokyo</button>
-            <button class="cat-pill" data-apply-pack="minimal">Minimal</button>
+            <span class="stk-pack-lbl">Groupes :</span>
+            ${groups
+              .map((g, i) => {
+                const cnt = i === activeGrp ? stickers.length : (g.stickers || []).length;
+                return `<button class="cat-pill ${i === activeGrp ? 'active' : ''}" data-switch-group="${i}" title="Cliquer pour basculer · Double-cliquer pour renommer">${esc(g.name || `Groupe ${i + 1}`)} <span class="stk-grp-cnt">${cnt}</span></button>`;
+              })
+              .join('')}
+            <button class="cat-pill stk-grp-edit-btn" data-rename-group="${activeGrp}" title="Renommer le groupe actif">✎</button>
           </div>
+          ${
+            renamingGroupIdx !== null
+              ? `<div class="stk-grp-rename-bar">
+                   <input type="text" id="stk-grp-rename-input" class="pro-input" maxlength="28" value="${esc(groups[renamingGroupIdx]?.name || `Groupe ${renamingGroupIdx + 1}`)}" placeholder="Nom du groupe..." />
+                   <button class="cat-pill active" data-save-group-name="${renamingGroupIdx}">OK</button>
+                   <button class="cat-pill" data-cancel-group-name="1">✕</button>
+                 </div>`
+              : ''
+          }
 
           <div class="stk-card-list">
             ${
@@ -2092,11 +2115,42 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
-    const packBtn = e.target.closest('[data-apply-pack]');
-    if (packBtn && typeof api.applyStickerPack === 'function') {
-      state = await api.applyStickerPack(packBtn.dataset.applyPack);
+    const switchGrpBtn = e.target.closest('[data-switch-group]');
+    if (switchGrpBtn && typeof api.switchStickerGroup === 'function') {
+      const idx = Number(switchGrpBtn.dataset.switchGroup);
+      renamingGroupIdx = null;
+      state = await api.switchStickerGroup(idx);
       selectedStickerId = state.stickers?.[0]?.id || null;
       stickerView = selectedStickerId ? 'inspect' : 'create';
+      render();
+      return;
+    }
+
+    const renGrpBtn = e.target.closest('[data-rename-group]');
+    if (renGrpBtn) {
+      const idx = Number(renGrpBtn.dataset.renameGroup);
+      renamingGroupIdx = renamingGroupIdx === idx ? null : idx;
+      render();
+      const inp = document.getElementById('stk-grp-rename-input');
+      if (inp) { inp.focus(); inp.select(); }
+      return;
+    }
+
+    const saveGrpBtn = e.target.closest('[data-save-group-name]');
+    if (saveGrpBtn && typeof api.renameStickerGroup === 'function') {
+      const idx = Number(saveGrpBtn.dataset.saveGroupName);
+      const inp = document.getElementById('stk-grp-rename-input');
+      const newName = String(inp?.value || '').trim();
+      renamingGroupIdx = null;
+      if (newName) {
+        state = await api.renameStickerGroup(idx, newName);
+      }
+      render();
+      return;
+    }
+
+    if (e.target.closest('[data-cancel-group-name]')) {
+      renamingGroupIdx = null;
       render();
       return;
     }
@@ -2528,6 +2582,35 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       if (cur) cur.speed = sp;
       api.updateSticker(el.dataset.inspSpeed, { speed: sp, _live: true });
       updateVisualWrapOnly('insp', cur);
+    }
+  });
+
+  root.addEventListener('dblclick', (e) => {
+    const grpBtn = e.target.closest('[data-switch-group]');
+    if (grpBtn) {
+      renamingGroupIdx = Number(grpBtn.dataset.switchGroup);
+      render();
+      const inp = document.getElementById('stk-grp-rename-input');
+      if (inp) { inp.focus(); inp.select(); }
+    }
+  });
+
+  root.addEventListener('keydown', async (e) => {
+    if (e.target && e.target.id === 'stk-grp-rename-input') {
+      if (e.key === 'Enter' && typeof api.renameStickerGroup === 'function') {
+        e.preventDefault();
+        const idx = renamingGroupIdx;
+        const newName = String(e.target.value || '').trim();
+        renamingGroupIdx = null;
+        if (idx !== null && newName) {
+          state = await api.renameStickerGroup(idx, newName);
+        }
+        render();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        renamingGroupIdx = null;
+        render();
+      }
     }
   });
 

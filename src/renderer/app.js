@@ -59,11 +59,17 @@ const api = window.widgetAPI || {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dir })
     })).json(),
-  applyStickerPack: async (packId) =>
-    (await fetch('/api/stickers/pack', {
+  switchStickerGroup: async (groupIndex) =>
+    (await fetch('/api/stickers/group/switch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ packId })
+      body: JSON.stringify({ groupIndex })
+    })).json(),
+  renameStickerGroup: async (groupIndex, name) =>
+    (await fetch('/api/stickers/group/rename', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupIndex, name })
     })).json(),
   getStocks: async (symbols, force = false) => {
     const q = new URLSearchParams();

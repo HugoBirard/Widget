@@ -3,7 +3,7 @@ const path = require('path');
 const os = require('os');
 const { DEFAULT_WIDGETS } = require('./widget-registry');
 
-const REPLACEABLE_ARRAYS = ['stocks', 'notes', 'stickers', 'shortcuts', 'countdowns', 'profiles', 'favoriteCatalog', 'recentStickerSearches'];
+const REPLACEABLE_ARRAYS = ['stocks', 'notes', 'stickers', 'stickerGroups', 'shortcuts', 'countdowns', 'profiles', 'favoriteCatalog', 'recentStickerSearches'];
 
 function getConfigDir() {
   if (process.env.ADWAITA_WIDGETS_CONFIG_DIR) {
@@ -58,6 +58,12 @@ const DEFAULT_CONFIG = {
     { id: 'cd2', label: "Vacances d'hiver",         date: '2027-02-20', color: '#cba6f7' }
   ],
   profiles: [],
+  activeStickerGroup: 0,
+  stickerGroups: [
+    { id: 'grp-1', name: 'Groupe 1', stickers: [] },
+    { id: 'grp-2', name: 'Groupe 2', stickers: [] },
+    { id: 'grp-3', name: 'Groupe 3', stickers: [] }
+  ],
   favoriteCatalog: [],
   recentStickerSearches: [],
   appearance: {
@@ -165,17 +171,44 @@ function applyConfigPatch(current, patch) {
   return merged;
 }
 
+function ensureStickerGroups(cfg) {
+  if (!cfg || typeof cfg !== 'object') return cfg;
+  const defaults = [
+    { id: 'grp-1', name: 'Groupe 1', stickers: [] },
+    { id: 'grp-2', name: 'Groupe 2', stickers: [] },
+    { id: 'grp-3', name: 'Groupe 3', stickers: [] }
+  ];
+  const hadGroups = Array.isArray(cfg.stickerGroups) && cfg.stickerGroups.length > 0;
+  const normalized = defaults.map((def, i) => {
+    const existing = hadGroups ? cfg.stickerGroups[i] : null;
+    return {
+      id: existing?.id || def.id,
+      name: String(existing?.name || def.name).trim().slice(0, 28) || def.name,
+      stickers: Array.isArray(existing?.stickers) ? existing.stickers : []
+    };
+  });
+  let active = Number.isInteger(cfg.activeStickerGroup) ? cfg.activeStickerGroup : 0;
+  if (active < 0 || active > 2) active = 0;
+  // Migration douce : synchronise les stickers actuels dans le groupe actif s'il était vide à la première ouverture
+  if (!hadGroups && Array.isArray(cfg.stickers) && cfg.stickers.length > 0) {
+    normalized[active].stickers = structuredClone(cfg.stickers);
+  }
+  cfg.stickerGroups = normalized;
+  cfg.activeStickerGroup = active;
+  return cfg;
+}
+
 function loadConfig(configPath = CONFIG_PATH) {
   try {
     if (fs.existsSync(configPath)) {
       const raw = fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
       const parsed = JSON.parse(raw);
-      return applyConfigPatch(structuredClone(DEFAULT_CONFIG), parsed);
+      return ensureStickerGroups(applyConfigPatch(structuredClone(DEFAULT_CONFIG), parsed));
     }
   } catch (err) {
     console.error('[config] Failed to read config, using defaults:', err.message);
   }
-  return structuredClone(DEFAULT_CONFIG);
+  return ensureStickerGroups(structuredClone(DEFAULT_CONFIG));
 }
 
 // Atomic write (tmp + rename) so sudden shutdowns or crashes can NEVER corrupt config.json
@@ -207,6 +240,7 @@ module.exports = {
   loadConfig,
   saveConfig,
   ensureStickersDir,
+  ensureStickerGroups,
   deepMerge,
   applyConfigPatch
 };

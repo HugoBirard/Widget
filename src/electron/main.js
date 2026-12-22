@@ -1030,9 +1030,15 @@ ipcMain.handle('reorder-sticker', (_event, { id, dir }) => {
   return getClientState();
 });
 
-ipcMain.handle('apply-sticker-pack', (_event, packId) => {
-  stickersModule.applyPack(packId);
+ipcMain.handle('switch-sticker-group', (_event, groupIndex) => {
+  stickersModule.switchGroup(groupIndex);
   syncWindows();
+  return getClientState();
+});
+
+ipcMain.handle('rename-sticker-group', (_event, { groupIndex, name }) => {
+  stickersModule.renameGroup(groupIndex, name);
+  broadcastConfig();
   return getClientState();
 });
 

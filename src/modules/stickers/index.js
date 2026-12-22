@@ -11,6 +11,7 @@ const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { dialog, screen, shell } = require('electron');
 const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta, isAllowedStickerUrl } = require('../../shared/sticker-catalog');
+const { ensureStickerGroups } = require('../../shared/config');
 
 const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
 const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
@@ -53,6 +54,12 @@ function createStickersModule(ctx) {
   } = ctx;
 
   const windows = new Map(); // stickerId -> BrowserWindow
+
+  function syncActiveGroup(cfg) {
+    ensureStickerGroups(cfg);
+    const idx = cfg.activeStickerGroup;
+    cfg.stickerGroups[idx].stickers = structuredClone(cfg.stickers || []);
+  }
 
   function isModuleEnabled() {
     const cfg = getConfig();
@@ -100,6 +107,7 @@ function createStickersModule(ctx) {
         cur.stickers = (cur.stickers || []).map((s) =>
           s.id === sticker.id ? { ...s, x: b.x, y: b.y, width: b.width, height: b.height } : s
         );
+        syncActiveGroup(cur);
         saveConfig(cur);
       },
       onClosed: () => windows.delete(sticker.id)
@@ -321,6 +329,7 @@ function createStickersModule(ctx) {
       height: size
     };
     cfg.stickers = [...(cfg.stickers || []), created];
+    syncActiveGroup(cfg);
     // Auto-enable stickers module if user explicitly adds a sticker
     if (!cfg.modules) cfg.modules = { widgets: true, stickers: true };
     cfg.modules.stickers = true;
@@ -357,11 +366,14 @@ function createStickersModule(ctx) {
       }
       return next;
     });
+    syncActiveGroup(cfg);
     if (isLive) {
       clearTimeout(saveDebounceTimer);
       saveDebounceTimer = setTimeout(() => {
         saveDebounceTimer = null;
-        saveConfig(getConfig());
+        const latest = getConfig();
+        syncActiveGroup(latest);
+        saveConfig(latest);
       }, 220);
     } else {
       clearTimeout(saveDebounceTimer);
@@ -391,6 +403,7 @@ function createStickersModule(ctx) {
     cfg.stickers = (cfg.stickers || []).map((s) =>
       s.id === id ? { ...s, value: destName, sharpness: 'auto', pixelated: false } : s
     );
+    syncActiveGroup(cfg);
     saveConfig(cfg);
     return { ok: true, info: res.info };
   }
@@ -398,6 +411,7 @@ function createStickersModule(ctx) {
   function remove(id) {
     const cfg = getConfig();
     cfg.stickers = (cfg.stickers || []).filter((s) => s.id !== id);
+    syncActiveGroup(cfg);
     saveConfig(cfg);
   }
 
@@ -414,6 +428,7 @@ function createStickersModule(ctx) {
       enabled: true
     };
     cfg.stickers = [...(cfg.stickers || []), copy];
+    syncActiveGroup(cfg);
     if (!cfg.modules) cfg.modules = { widgets: true, stickers: true };
     cfg.modules.stickers = true;
     saveConfig(cfg);
@@ -429,46 +444,33 @@ function createStickersModule(ctx) {
     if (target < 0 || target >= arr.length) return;
     [arr[idx], arr[target]] = [arr[target], arr[idx]];
     cfg.stickers = arr;
+    syncActiveGroup(cfg);
     saveConfig(cfg);
   }
 
-  function applyPack(packId) {
+  function switchGroup(groupIndex) {
     const cfg = getConfig();
-    const display = screen.getPrimaryDisplay().workArea;
-    const rx = display.x + display.width;
-    const packs = {
-      arcane: [
-        { name: 'Nuage Jinx', kind: 'builtin', value: 'jinx-cloud', anim: 'bob', finish: 'vinyl-white', color: '#ff2e97', color2: '#33ccff', glow: 35, size: 152, x: rx - 210, y: 76 },
-        { name: 'Onde Audio', kind: 'builtin', value: 'wave', anim: 'pulse', finish: 'clean', color: '#ff2e97', color2: '#33ccff', glow: 40, size: 220, reactive: true, x: rx - 490, y: 170 },
-        { name: 'Éclair Néon', kind: 'builtin', value: 'bolt', anim: 'flicker', finish: 'vinyl-white', color: '#33ccff', color2: '#ff2e97', glow: 35, size: 132, x: rx - 220, y: 360 }
-      ],
-      tokyo: [
-        { name: 'Porte Torii', kind: 'builtin', value: 'torii', anim: 'tilt', finish: 'vinyl-white', color: '#7aa2f7', color2: '#bb9af7', glow: 30, size: 152, x: rx - 220, y: 360 },
-        { name: 'Lune Croissant', kind: 'builtin', value: 'moon', anim: 'float', finish: 'clean', color: '#bb9af7', color2: '#7dcfff', glow: 35, size: 136, x: rx - 200, y: 80 },
-        { name: 'Sakura', kind: 'builtin', value: 'sakura', anim: 'breathe', finish: 'vinyl-white', color: '#f7768e', color2: '#bb9af7', glow: 25, size: 128, x: rx - 410, y: 140 }
-      ],
-      minimal: [
-        { name: 'Anneaux Orbitaux', kind: 'builtin', value: 'orbit', anim: 'spin', finish: 'clean', color: '#33ccff', color2: '#cba6f7', glow: 20, size: 136, x: rx - 190, y: 80 }
-      ]
-    };
-    const items = packs[packId];
-    if (!items) return;
-    const now = Date.now();
-    cfg.stickers = items.map((it, i) => ({
-      id: `stk-${now}-${i}`,
-      opacity: 0.94,
-      rotation: 0,
-      speed: 1,
-      flipX: false,
-      cropShape: 'free',
-      reactive: Boolean(it.reactive),
-      enabled: true,
-      width: it.size,
-      height: it.size,
-      ...it
-    }));
+    ensureStickerGroups(cfg);
+    const nextIdx = Number(groupIndex);
+    if (!Number.isInteger(nextIdx) || nextIdx < 0 || nextIdx > 2) return;
+    const prevIdx = cfg.activeStickerGroup;
+    // Sauvegarder automatiquement les stickers actuels dans le groupe précédent
+    cfg.stickerGroups[prevIdx].stickers = structuredClone(cfg.stickers || []);
+    cfg.activeStickerGroup = nextIdx;
+    cfg.stickers = structuredClone(cfg.stickerGroups[nextIdx].stickers || []);
     if (!cfg.modules) cfg.modules = { widgets: true, stickers: true };
-    cfg.modules.stickers = true;
+    if (cfg.stickers.length > 0) cfg.modules.stickers = true;
+    saveConfig(cfg);
+  }
+
+  function renameGroup(groupIndex, name) {
+    const cfg = getConfig();
+    ensureStickerGroups(cfg);
+    const idx = Number(groupIndex);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 2) return;
+    const clean = String(name || '').trim().slice(0, 28);
+    if (!clean) return;
+    cfg.stickerGroups[idx].name = clean;
     saveConfig(cfg);
   }
 
@@ -490,6 +492,7 @@ function createStickersModule(ctx) {
         cfg.stickers = (cfg.stickers || []).map((s) =>
           s.id === id ? { ...s, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : s
         );
+        syncActiveGroup(cfg);
         saveConfig(cfg);
         return true;
       }
@@ -523,7 +526,8 @@ function createStickersModule(ctx) {
     remove,
     duplicate,
     reorder,
-    applyPack,
+    switchGroup,
+    renameGroup,
     getStoredSize,
     persistBounds,
     getWindows

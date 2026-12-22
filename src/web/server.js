@@ -3,7 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, saveConfig, STICKERS_DIR, applyConfigPatch } = require('../shared/config');
+const { loadConfig, saveConfig, STICKERS_DIR, applyConfigPatch, ensureStickerGroups } = require('../shared/config');
 const { WIDGET_META, BUILTIN_PROFILES } = require('../shared/widget-registry');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
@@ -150,38 +150,26 @@ function createWebServer() {
         return sendJson(res, 200, formatWebConfig());
       }
 
-      if (url.pathname === '/api/stickers/pack' && req.method === 'POST') {
-        const { packId } = await readBody(req);
-        const now = Date.now();
-        const packs = {
-          arcane: [
-            { name: 'Nuage Jinx', kind: 'builtin', value: 'jinx-cloud', anim: 'bob', finish: 'vinyl-white', color: '#ff2e97', color2: '#33ccff', glow: 35, size: 152 },
-            { name: 'Onde Audio', kind: 'builtin', value: 'wave', anim: 'pulse', finish: 'clean', color: '#ff2e97', color2: '#33ccff', glow: 40, size: 220, reactive: true }
-          ],
-          tokyo: [
-            { name: 'Porte Torii', kind: 'builtin', value: 'torii', anim: 'tilt', finish: 'vinyl-white', color: '#7aa2f7', color2: '#bb9af7', glow: 30, size: 152 },
-            { name: 'Lune Croissant', kind: 'builtin', value: 'moon', anim: 'float', finish: 'clean', color: '#bb9af7', color2: '#7dcfff', glow: 35, size: 136 }
-          ],
-          minimal: [
-            { name: 'Anneaux Orbitaux', kind: 'builtin', value: 'orbit', anim: 'spin', finish: 'clean', color: '#33ccff', color2: '#cba6f7', glow: 20, size: 136 }
-          ]
-        };
-        if (packs[packId]) {
-          config.stickers = packs[packId].map((it, i) => ({
-            id: `stk-${now}-${i}`,
-            opacity: 0.94,
-            rotation: 0,
-            speed: 1,
-            flipX: false,
-            cropShape: 'free',
-            reactive: Boolean(it.reactive),
-            enabled: true,
-            x: 100 + i * 40,
-            y: 100,
-            width: it.size,
-            height: it.size,
-            ...it
-          }));
+      if (url.pathname === '/api/stickers/group/switch' && req.method === 'POST') {
+        const { groupIndex } = await readBody(req);
+        ensureStickerGroups(config);
+        const nextIdx = Number(groupIndex);
+        if (Number.isInteger(nextIdx) && nextIdx >= 0 && nextIdx <= 2) {
+          config.stickerGroups[config.activeStickerGroup].stickers = structuredClone(config.stickers || []);
+          config.activeStickerGroup = nextIdx;
+          config.stickers = structuredClone(config.stickerGroups[nextIdx].stickers || []);
+          saveConfig(config);
+        }
+        return sendJson(res, 200, formatWebConfig());
+      }
+
+      if (url.pathname === '/api/stickers/group/rename' && req.method === 'POST') {
+        const { groupIndex, name } = await readBody(req);
+        ensureStickerGroups(config);
+        const idx = Number(groupIndex);
+        const clean = String(name || '').trim().slice(0, 28);
+        if (Number.isInteger(idx) && idx >= 0 && idx <= 2 && clean) {
+          config.stickerGroups[idx].name = clean;
           saveConfig(config);
         }
         return sendJson(res, 200, formatWebConfig());
