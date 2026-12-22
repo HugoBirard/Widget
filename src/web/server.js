@@ -167,6 +167,8 @@ function createWebServer() {
           style: url.searchParams.get('style') || 'all',
           license: url.searchParams.get('license') || 'all',
           animOnly: url.searchParams.get('animOnly') === '1' || url.searchParams.get('animOnly') === 'true',
+          animFilter: url.searchParams.get('animFilter') || undefined,
+          mode: url.searchParams.get('mode') || undefined,
           page: Number(url.searchParams.get('page') || 1),
           pageSize: Number(url.searchParams.get('pageSize') || 48)
         });

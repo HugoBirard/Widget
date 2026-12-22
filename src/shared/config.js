@@ -3,7 +3,7 @@ const path = require('path');
 const os = require('os');
 const { DEFAULT_WIDGETS } = require('./widget-registry');
 
-const REPLACEABLE_ARRAYS = ['stocks', 'notes', 'stickers', 'shortcuts', 'countdowns', 'profiles'];
+const REPLACEABLE_ARRAYS = ['stocks', 'notes', 'stickers', 'shortcuts', 'countdowns', 'profiles', 'favoriteCatalog', 'recentStickerSearches'];
 
 function getConfigDir() {
   if (process.env.ADWAITA_WIDGETS_CONFIG_DIR) {
@@ -58,6 +58,8 @@ const DEFAULT_CONFIG = {
     { id: 'cd2', label: "Vacances d'hiver",         date: '2027-02-20', color: '#cba6f7' }
   ],
   profiles: [],
+  favoriteCatalog: [],
+  recentStickerSearches: [],
   appearance: {
     style: 'hyprland',    // 'hyprland' | 'arcane' | 'tokyo' | 'adwaita' | 'glass' | 'cyber' | 'minimal'
     shape: 'rounded',     // 'rounded' | 'pill' | 'sharp' | 'cut'

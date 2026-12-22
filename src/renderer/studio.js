@@ -21,11 +21,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   let creatorMode = (state.stickerCatalogMeta?.total > 0) ? 'catalog' : ((state.stickerLibrary && state.stickerLibrary.length) ? 'library' : 'builtin'); // 'catalog' | 'library' | 'builtin' | 'image' | 'text'
   let activeCategory = 'Tous';
   let libSearch = '';
-  let catQuery = { q: '', style: 'all', license: 'all', animOnly: false, page: 1 };
+  let catUniverse = 'popular'; // 'popular' | 'anime' | 'gaming' | 'moods' | 'aesthetic' | 'favorites'
+  let catActiveChip = '';
+  let catQuery = { q: '', style: 'all', license: 'all', animFilter: 'all', mode: '', page: 1 };
   let catData = null;
   let catLoading = false;
   let catReqSeq = 0;
   let catSearchTimer = null;
+  let catRecentTimer = null;
+  const catItemsById = new Map();
 
   const fmtCompact = (n) => {
     const num = Number(n || 0);
@@ -33,18 +37,25 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     return num.toLocaleString('fr-FR');
   };
 
-  async function refreshCatalog(keepScroll = false) {
-    if (typeof api.queryStickerCatalog !== 'function') return;
-    const seq = ++catReqSeq;
-    catLoading = true;
-    const statusEl = document.getElementById('cat-status-line');
-    if (statusEl) {
-      statusEl.innerHTML = `<span class="cat-loading-dot"></span> Recherche en cours dans la base 1,7M+…`;
-    }
-    const res = await api.queryStickerCatalog({ ...catQuery, pageSize: 48 });
-    if (seq !== catReqSeq) return;
-    catLoading = false;
-    catData = res;
+  function getFavoriteCatalog() {
+    return Array.isArray(state.favoriteCatalog) ? state.favoriteCatalog : [];
+  }
+
+  function isFavSticker(id) {
+    return getFavoriteCatalog().some((f) => f && f.id === id);
+  }
+
+  function recordRecentSearch(rawTerm) {
+    const term = String(rawTerm || '').trim();
+    if (term.length < 2) return;
+    const prev = Array.isArray(state.recentStickerSearches) ? state.recentStickerSearches : [];
+    const next = [term, ...prev.filter((t) => t.toLowerCase() !== term.toLowerCase())].slice(0, 6);
+    if (next.join('|') === prev.join('|')) return;
+    state.recentStickerSearches = next;
+    api.updateConfig({ recentStickerSearches: next });
+  }
+
+  function updateCatalogDom(keepScroll = false) {
     if (activeTab === 'stickers' && stickerView === 'create' && creatorMode === 'catalog') {
       const box = document.getElementById('cat-results-box');
       if (box) {
@@ -53,10 +64,40 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           const sc = root.querySelector('.stk-controls-scroll');
           if (sc) sc.scrollTop = 0;
         }
-      } else {
-        render();
+        return;
       }
+      render();
     }
+  }
+
+  async function refreshCatalog(keepScroll = false) {
+    if (catUniverse === 'favorites') {
+      updateCatalogDom(keepScroll);
+      return;
+    }
+    if (typeof api.queryStickerCatalog !== 'function') return;
+    const seq = ++catReqSeq;
+    catLoading = true;
+    const statusEl = document.getElementById('cat-status-line');
+    if (statusEl) {
+      statusEl.innerHTML = `<span class="cat-loading-dot"></span> Recherche en cours dans la base 1,7M+…`;
+    }
+    const res = await api.queryStickerCatalog({
+      q: catQuery.q,
+      style: catQuery.style,
+      license: catQuery.license,
+      animFilter: catQuery.animFilter,
+      mode: catQuery.mode,
+      page: catQuery.page,
+      pageSize: 48
+    });
+    if (seq !== catReqSeq) return;
+    catLoading = false;
+    catData = res;
+    for (const it of res?.items || []) {
+      if (it && it.id) catItemsById.set(it.id, it);
+    }
+    updateCatalogDom(keepScroll);
   }
   let draft = {
     kind: 'builtin',
@@ -869,11 +910,87 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       .join('');
   }
 
+  function styleShortLabel(s) {
+    if (s === 'bside') return 'B-SIDE';
+    if (s === 'valorant') return 'Valorant';
+    if (s === 'pixel') return 'Pixel';
+    if (s === 'live') return 'Live';
+    return '';
+  }
+
+  function renderCatalogTile(it) {
+    const fav = isFavSticker(it.id);
+    const shortStyle = styleShortLabel(it.s);
+    const subTag = it.l && it.l !== shortStyle ? `${shortStyle ? `${shortStyle} · ` : ''}${it.l}` : (shortStyle || it.l || '');
+    return `
+      <div class="lib-sticker-tile" data-add-cat-stk="${esc(it.id)}" role="button" tabindex="0" title="${esc(it.n)} (${esc(subTag)}) — Cliquer pour poser">
+        ${it.a ? '<span class="cat-gif-badge">ANIM</span>' : ''}
+        <button class="cat-fav-btn ${fav ? 'is-fav' : ''}" data-fav-cat-stk="${esc(it.id)}" title="${fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${fav ? '♥' : '♡'}</button>
+        <div class="lib-sticker-img"><img src="${esc(it.th || it.u)}" alt="" loading="lazy" class="${it.px ? 'is-pixelated' : ''}" /></div>
+        <span class="lib-sticker-name">${esc(it.n)}</span>
+        ${subTag ? `<span class="lib-sticker-sub">${esc(subTag)}</span>` : ''}
+        <span class="lib-add-badge">+ Poser</span>
+      </div>`;
+  }
+
   function renderCatalogResultsHtml() {
-    if (catLoading && !catData) {
-      return `<div class="empty-state">Chargement du catalogue 1,7M+…</div>`;
-    }
     const meta = state.stickerCatalogMeta || {};
+    const universes = meta.universes || [];
+    const favs = getFavoriteCatalog();
+    const recents = Array.isArray(state.recentStickerSearches) ? state.recentStickerSearches : [];
+    const fmtNum = (n) => Number(n || 0).toLocaleString('fr-FR');
+    const isFavView = catUniverse === 'favorites';
+
+    const activeUniObj = universes.find((u) => u.id === catUniverse) || universes[0];
+
+    const explorerHtml = `
+      ${recents.length ? `
+        <div class="cat-recent-row">
+          <span class="cat-recent-lbl">Récents :</span>
+          ${recents.map((term) => `<button class="cat-recent-chip" data-recent-q="${esc(term)}">${esc(term)}</button>`).join('')}
+          <button class="cat-recent-clear" data-act="cat-clear-recents" title="Effacer l'historique">×</button>
+        </div>` : ''}
+      <div class="cat-universe-tabs">
+        ${universes.map(
+          (u) => `<button class="cat-uni-tab ${catUniverse === u.id ? 'active' : ''}" data-cat-uni="${esc(u.id)}">${esc(u.label)}</button>`
+        ).join('')}
+        <button class="cat-uni-tab is-fav-tab ${isFavView ? 'active' : ''}" data-cat-uni="favorites">♥ Favoris${favs.length ? ` (${favs.length})` : ''}</button>
+      </div>
+      ${!isFavView && activeUniObj ? `
+        <div class="cat-uni-chips">
+          ${activeUniObj.chips.map(
+            (ch, idx) => `<button class="mini-chip ${catActiveChip === `${activeUniObj.id}:${idx}` ? 'selected' : ''}" data-uni-chip="${esc(activeUniObj.id)}:${idx}">${esc(ch.label)}</button>`
+          ).join('')}
+        </div>` : ''}
+    `;
+
+    if (isFavView) {
+      const qFold = catQuery.q.trim().toLowerCase();
+      const filteredFavs = favs.filter((it) => {
+        if (catQuery.animFilter === 'animated' && !it.a) return false;
+        if (catQuery.animFilter === 'static' && it.a) return false;
+        if (qFold && !`${it.n} ${it.l}`.toLowerCase().includes(qFold)) return false;
+        return true;
+      });
+      return `
+        ${explorerHtml}
+        <div class="lib-hint" id="cat-status-line" style="margin-bottom:9px;">
+          <strong>${filteredFavs.length}</strong> favori${filteredFavs.length > 1 ? 's' : ''} enregistré${filteredFavs.length > 1 ? 's' : ''} — clique pour poser sur le bureau ou sur ♥ pour retirer.
+        </div>
+        <div class="lib-sticker-grid">
+          ${
+            !filteredFavs.length
+              ? `<div class="empty-state" style="grid-column:1/-1;">${favs.length ? 'Aucun favori ne correspond à ce filtre.' : 'Clique sur le cœur ♡ d\'un sticker pour le garder ici et le retrouver en 1 clic !'}</div>`
+              : filteredFavs.map((it) => renderCatalogTile(it)).join('')
+          }
+        </div>
+      `;
+    }
+
+    if (catLoading && !catData) {
+      return `${explorerHtml}<div class="empty-state">Chargement du catalogue 1,7M+…</div>`;
+    }
+
     const d = catData || {
       source: 'local',
       offline: false,
@@ -887,56 +1004,58 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       licenses: [],
       items: []
     };
-    const fmtNum = (n) => Number(n || 0).toLocaleString('fr-FR');
     const isLiveStyle = catQuery.style === 'live';
-    const activeLic = catQuery.license === 'all' && isLiveStyle && !catQuery.q ? 'Tendances' : catQuery.license;
+    const isSurprise = catQuery.mode === 'random';
+    const hasFilters = Boolean(catQuery.q || catQuery.style !== 'all' || catQuery.license !== 'all' || catQuery.animFilter !== 'all' || isSurprise);
 
     return `
+      ${explorerHtml}
       <div class="cat-filter-row">
-        <button class="cat-pill ${catQuery.style === 'all' ? 'active' : ''}" data-cat-style="all">Tous (${fmtCompact(d.grandTotal)})</button>
+        <span class="cat-filter-lbl">Source :</span>
+        <button class="cat-pill ${catQuery.style === 'all' && !isSurprise ? 'active' : ''}" data-cat-style="all">Tous (${fmtCompact(d.grandTotal)})</button>
         ${(d.styles || []).map(
-          (st) => `<button class="cat-pill ${st.id === 'live' ? 'is-live-pill' : ''} ${catQuery.style === st.id ? 'active' : ''}" data-cat-style="${esc(st.id)}">${esc(st.label)} (${fmtCompact(st.count)})</button>`
+          (st) => `<button class="cat-pill ${st.id === 'live' ? 'is-live-pill' : ''} ${catQuery.style === st.id && !isSurprise ? 'active' : ''}" data-cat-style="${esc(st.id)}">${esc(st.label)} (${fmtCompact(st.count)})</button>`
         ).join('')}
-        <button class="cat-pill ${catQuery.animOnly ? 'active' : ''}" data-act="cat-toggle-anim" title="Afficher uniquement les stickers animés">⚡ Animés</button>
+        ${hasFilters ? `<button class="cat-reset-btn" data-act="cat-reset-all" title="Réinitialiser tous les filtres">↺ Réinitialiser</button>` : ''}
       </div>
-      ${(d.licenses || []).length > 1 ? `
+      ${catQuery.style !== 'all' && !isSurprise && (d.licenses || []).length > 1 ? `
         <div class="cat-lic-row">
-          ${!isLiveStyle ? `<button class="mini-chip ${catQuery.license === 'all' ? 'selected' : ''}" data-cat-lic="all">Toutes licences</button>` : ''}
+          ${!isLiveStyle ? `<button class="mini-chip ${catQuery.license === 'all' ? 'selected' : ''}" data-cat-lic="all">Toutes</button>` : ''}
           ${d.licenses.map(
-            (lic) => `<button class="mini-chip ${activeLic === lic.name ? 'selected' : ''}" data-cat-lic="${esc(lic.name)}">${esc(lic.name)}${lic.count != null ? ` (${lic.count})` : ''}</button>`
+            (lic) => `<button class="mini-chip ${catQuery.license === lic.name ? 'selected' : ''}" data-cat-lic="${esc(lic.name)}">${esc(lic.name)}${lic.count != null ? ` (${lic.count})` : ''}</button>`
           ).join('')}
-          ${catQuery.style === 'all' ? `<button class="mini-chip is-live-jump" data-cat-style="live">🌐 +20 licences (Dragon Ball, Chainsaw Man, Zelda, Frieren…)</button>` : ''}
         </div>` : ''}
       <div class="lib-hint" id="cat-status-line" style="margin-bottom:9px;">
         ${
           d.offline
             ? `Mode hors-ligne : la recherche en direct est indisponible. Tes <strong>${fmtNum(d.localTotal)}</strong> stickers locaux restent 100 % accessibles.`
+            : isSurprise
+            ? `🎲 <strong>Sélection surprise</strong> (${fmtNum(d.total)} stickers variés) — reclique sur <strong>Surprends-moi</strong> pour un nouveau tirage !`
             : `<strong>${fmtNum(d.total)}</strong> sticker${d.total > 1 ? 's' : ''} trouvé${d.total > 1 ? 's' : ''}${
+                d.fuzzy ? ' <span class="cat-source-tag">✨ Orthographe corrigée</span>' : ''
+              }${
                 d.source === 'hybrid'
-                  ? ' <span class="cat-source-tag">🌐 Multi-Licences en direct inclus</span>'
+                  ? ' <span class="cat-source-tag">🌐 Local + 1,7M+ en direct</span>'
                   : isLiveStyle
-                  ? ' <span class="cat-source-tag">🌐 Base 1,7M+ en direct · téléchargé localement au clic</span>'
+                  ? ' <span class="cat-source-tag">🌐 Base 1,7M+ en direct · sauvegardé localement au clic</span>'
                   : (catQuery.style === 'all' && !catQuery.q && catQuery.license === 'all'
-                      ? ' en index local (+ 1,76M en direct via <strong>Multi-Licences Live</strong> ou la recherche).'
-                      : ' — clique pour télécharger localement et poser sur ton bureau.')
+                      ? ' en index local · tape n\'importe quel mot (FR/EN) pour chercher dans 1,77M+ stickers.'
+                      : ' — clique pour poser sur ton bureau ou sur ♡ pour sauvegarder.')
               }`
         }
       </div>
       <div class="lib-sticker-grid">
         ${
           !(d.items || []).length
-            ? `<div class="empty-state" style="grid-column:1/-1;">Aucun sticker trouvé pour cette recherche. Essaie « Luffy », « Goku », « Pochita », « Frieren », « Gojo », « Jett », « Zelda » ou « Pikachu ».</div>`
-            : d.items
-                .map(
-                  (it) => `
-                  <button class="lib-sticker-tile" data-add-cat-stk="${esc(it.id)}" title="${esc(it.n)} (${esc(it.l)})">
-                    ${it.a ? '<span class="cat-gif-badge">ANIM</span>' : ''}
-                    <div class="lib-sticker-img"><img src="${esc(it.th || it.u)}" alt="" loading="lazy" class="${it.px ? 'is-pixelated' : ''}" /></div>
-                    <span class="lib-sticker-name">${esc(it.n)}</span>
-                    <span class="lib-add-badge">+ Ajouter</span>
-                  </button>`
-                )
-                .join('')
+            ? `<div class="empty-state" style="grid-column:1/-1;">
+                <div>Aucun sticker trouvé pour « ${esc(catQuery.q || catQuery.license)} ».</div>
+                <div class="empty-actions">
+                  ${catQuery.style !== 'live' ? `<button class="seg-btn" data-cat-style="live">🌐 Chercher dans 1,7M+ en direct</button>` : ''}
+                  ${catQuery.animFilter !== 'all' ? `<button class="seg-btn" data-cat-anim="all">Afficher Fixes + Animés</button>` : ''}
+                  <button class="seg-btn" data-act="cat-surprise">🎲 Surprends-moi</button>
+                </div>
+              </div>`
+            : d.items.map((it) => renderCatalogTile(it)).join('')
         }
       </div>
       ${d.totalPages > 1 ? `
@@ -983,8 +1102,17 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
           ? `
           <div class="stk-controls-scroll">
             <div class="studio-card" style="margin-bottom:0;">
-              <div class="lib-toolbar">
-                <input class="text-input lib-search-input" id="cat-search" type="search" value="${esc(catQuery.q)}" placeholder="🔍 Chercher parmi ${fmtCompact(catTotal)} stickers (Luffy, Goku, Pochita, Frieren, Gojo, Jett, Zelda, Pikachu…)" />
+              <div class="lib-toolbar cat-finder-bar">
+                <div class="cat-search-wrap">
+                  <input class="text-input lib-search-input" id="cat-search" type="text" value="${esc(catQuery.q)}" placeholder="🔍 Chercher un perso, une licence ou une humeur (Luffy, Goku, chat, danse, triste, café…)" />
+                  <button class="cat-search-clear ${catQuery.q ? 'is-visible' : ''}" id="cat-search-clear" data-act="cat-clear-search" title="Effacer la recherche">×</button>
+                </div>
+                <div class="seg-group cat-anim-seg" title="Filtrer par type d'image">
+                  <button class="seg-chip ${catQuery.animFilter === 'all' ? 'active' : ''}" data-cat-anim="all">Tous</button>
+                  <button class="seg-chip ${catQuery.animFilter === 'static' ? 'active' : ''}" data-cat-anim="static">Fixes</button>
+                  <button class="seg-chip ${catQuery.animFilter === 'animated' ? 'active' : ''}" data-cat-anim="animated">⚡ Animés</button>
+                </div>
+                <button class="seg-btn cat-surprise-btn" data-act="cat-surprise" title="Afficher une sélection aléatoire variée">🎲 Surprends-moi</button>
               </div>
               <div id="cat-results-box">
                 ${renderCatalogResultsHtml()}
@@ -1642,8 +1770,91 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       return;
     }
 
+    const favBtn = e.target.closest('[data-fav-cat-stk]');
+    if (favBtn) {
+      e.stopPropagation();
+      const id = favBtn.dataset.favCatStk;
+      const curFavs = getFavoriteCatalog();
+      const exists = curFavs.some((f) => f && f.id === id);
+      let nextFavs;
+      if (exists) {
+        nextFavs = curFavs.filter((f) => f && f.id !== id);
+      } else {
+        const it = catItemsById.get(id);
+        if (!it) return;
+        nextFavs = [{ id: it.id, n: it.n, s: it.s, l: it.l, u: it.u, th: it.th, a: Boolean(it.a), px: Boolean(it.px) }, ...curFavs].slice(0, 120);
+      }
+      state.favoriteCatalog = nextFavs;
+      api.updateConfig({ favoriteCatalog: nextFavs });
+      updateCatalogDom(true);
+      return;
+    }
+
+    const uniTab = e.target.closest('[data-cat-uni]');
+    if (uniTab) {
+      catUniverse = uniTab.dataset.catUni;
+      if (catUniverse === 'favorites') {
+        updateCatalogDom(false);
+      } else {
+        updateCatalogDom(true);
+      }
+      return;
+    }
+
+    const uniChip = e.target.closest('[data-uni-chip]');
+    if (uniChip) {
+      const [uniId, idxStr] = uniChip.dataset.uniChip.split(':');
+      const uni = (state.stickerCatalogMeta?.universes || []).find((u) => u.id === uniId);
+      const chip = uni?.chips?.[Number(idxStr)];
+      if (chip) {
+        catActiveChip = uniChip.dataset.uniChip;
+        catQuery.mode = '';
+        catQuery.style = chip.style || 'all';
+        catQuery.q = chip.q || '';
+        catQuery.license = chip.license || 'all';
+        if (chip.animFilter) catQuery.animFilter = chip.animFilter;
+        catQuery.page = 1;
+        const inp = document.getElementById('cat-search');
+        if (inp) inp.value = catQuery.q;
+        const clr = document.getElementById('cat-search-clear');
+        if (clr) clr.classList.toggle('is-visible', Boolean(catQuery.q));
+        refreshCatalog(false);
+      }
+      return;
+    }
+
+    const recentBtn = e.target.closest('[data-recent-q]');
+    if (recentBtn) {
+      const qVal = recentBtn.dataset.recentQ;
+      if (catUniverse === 'favorites') catUniverse = 'popular';
+      catActiveChip = '';
+      catQuery.mode = '';
+      catQuery.style = 'all';
+      catQuery.license = 'all';
+      catQuery.q = qVal;
+      catQuery.page = 1;
+      const inp = document.getElementById('cat-search');
+      if (inp) inp.value = qVal;
+      const clr = document.getElementById('cat-search-clear');
+      if (clr) clr.classList.toggle('is-visible', true);
+      refreshCatalog(false);
+      return;
+    }
+
+    const animBtn = e.target.closest('[data-cat-anim]');
+    if (animBtn) {
+      catQuery.animFilter = animBtn.dataset.catAnim;
+      catQuery.page = 1;
+      root.querySelectorAll('[data-cat-anim]').forEach((b) => b.classList.toggle('active', b.dataset.catAnim === catQuery.animFilter));
+      refreshCatalog(false);
+      return;
+    }
+
     const catStyleBtn = e.target.closest('[data-cat-style]');
     if (catStyleBtn) {
+      if (catUniverse === 'favorites') catUniverse = 'popular';
+      catActiveChip = '';
+      catQuery.mode = '';
       catQuery.style = catStyleBtn.dataset.catStyle;
       catQuery.license = 'all';
       catQuery.page = 1;
@@ -1653,12 +1864,16 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
 
     const catLicBtn = e.target.closest('[data-cat-lic]');
     if (catLicBtn) {
+      catActiveChip = '';
+      catQuery.mode = '';
       catQuery.license = catLicBtn.dataset.catLic;
       catQuery.page = 1;
       if (catQuery.style === 'live') {
         catQuery.q = '';
         const inp = document.getElementById('cat-search');
         if (inp) inp.value = '';
+        const clr = document.getElementById('cat-search-clear');
+        if (clr) clr.classList.remove('is-visible');
       }
       refreshCatalog(false);
       return;
@@ -1812,9 +2027,35 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       stickerView = 'create';
       if (creatorMode === 'catalog') refreshCatalog(true);
       render();
-    } else if (act === 'cat-toggle-anim') {
-      catQuery.animOnly = !catQuery.animOnly;
+    } else if (act === 'cat-surprise') {
+      if (catUniverse === 'favorites') catUniverse = 'popular';
+      catActiveChip = '';
+      catQuery.mode = 'random';
       catQuery.page = 1;
+      refreshCatalog(false);
+    } else if (act === 'cat-clear-search') {
+      catQuery.q = '';
+      catQuery.mode = '';
+      catQuery.page = 1;
+      catActiveChip = '';
+      const inp = document.getElementById('cat-search');
+      if (inp) { inp.value = ''; inp.focus(); }
+      const clr = document.getElementById('cat-search-clear');
+      if (clr) clr.classList.remove('is-visible');
+      refreshCatalog(false);
+    } else if (act === 'cat-clear-recents') {
+      state.recentStickerSearches = [];
+      api.updateConfig({ recentStickerSearches: [] });
+      updateCatalogDom(true);
+    } else if (act === 'cat-reset-all') {
+      if (catUniverse === 'favorites') catUniverse = 'popular';
+      catActiveChip = '';
+      catQuery = { q: '', style: 'all', license: 'all', animFilter: 'all', mode: '', page: 1 };
+      const inp = document.getElementById('cat-search');
+      if (inp) inp.value = '';
+      const clr = document.getElementById('cat-search-clear');
+      if (clr) clr.classList.remove('is-visible');
+      root.querySelectorAll('[data-cat-anim]').forEach((b) => b.classList.toggle('active', b.dataset.catAnim === 'all'));
       refreshCatalog(false);
     } else if (act === 'draft-flip') {
       draft.flipX = !draft.flipX;
@@ -1992,9 +2233,17 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const el = e.target;
     if (el.id === 'cat-search') {
       catQuery.q = el.value;
+      catQuery.mode = '';
       catQuery.page = 1;
+      catActiveChip = '';
+      const clr = document.getElementById('cat-search-clear');
+      if (clr) clr.classList.toggle('is-visible', Boolean(el.value));
       clearTimeout(catSearchTimer);
-      catSearchTimer = setTimeout(() => refreshCatalog(false), 140);
+      clearTimeout(catRecentTimer);
+      catSearchTimer = setTimeout(() => refreshCatalog(false), 160);
+      if (el.value.trim().length >= 2) {
+        catRecentTimer = setTimeout(() => recordRecentSearch(el.value), 1200);
+      }
       return;
     }
     if (el.id === 'lib-search') {

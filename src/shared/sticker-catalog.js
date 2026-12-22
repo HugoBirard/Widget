@@ -1,6 +1,7 @@
-// Hybrid 1,775,000+ Sticker Catalog Engine
+// Hybrid 1,775,000+ Smart Sticker Finder Engine
 // 1) Local offline-indexed curated French catalog (9,002 stickers: B-SIDE LABEL, Valorant, Pixel Art Animé)
 // 2) Live 7TV transparent static & animated WebP engine (1,766,240+ stickers across all pop-culture licenses, zero API key)
+// 3) Bilingual FR/EN synonyms, mood tags, universe explorer, accent-insensitive & typo-tolerant search
 const fs = require('fs');
 const path = require('path');
 
@@ -31,7 +32,94 @@ const LIVE_LICENSES = [
   { name: 'Chats & Mèmes',   query: 'cat' }
 ];
 
-// French / multi-word franchise aliases -> optimal single-token 7TV search term
+// Guided 2-level Universe Explorer for instant discovery without guessing keywords
+const CATALOG_UNIVERSES = [
+  {
+    id: 'popular',
+    label: '★ Populaires',
+    chips: [
+      { label: 'Tendances 1,7M+', style: 'live', q: '', license: 'Tendances' },
+      { label: 'B-SIDE LABEL',    style: 'bside', q: '', license: 'all' },
+      { label: 'Valorant',        style: 'valorant', q: '', license: 'all' },
+      { label: 'Pokémon',         style: 'pixel', q: '', license: 'all' },
+      { label: 'One Piece',       style: 'all', q: 'luffy', license: 'all' },
+      { label: 'Arcane / Jinx',   style: 'live', q: 'jinx', license: 'all' },
+      { label: 'Frieren',         style: 'live', q: 'frieren', license: 'all' },
+      { label: 'Chats',           style: 'all', q: 'chat', license: 'all' }
+    ]
+  },
+  {
+    id: 'anime',
+    label: '⚔ Anime',
+    chips: [
+      { label: 'One Piece',       style: 'all',  q: 'luffy', license: 'all' },
+      { label: 'Dragon Ball',     style: 'live', q: 'goku', license: 'all' },
+      { label: 'Jujutsu Kaisen',  style: 'all',  q: 'gojo', license: 'all' },
+      { label: 'Demon Slayer',    style: 'live', q: 'nezuko', license: 'all' },
+      { label: 'Chainsaw Man',    style: 'live', q: 'pochita', license: 'all' },
+      { label: 'Naruto',          style: 'live', q: 'naruto', license: 'all' },
+      { label: 'Frieren',         style: 'live', q: 'frieren', license: 'all' },
+      { label: 'JoJo',            style: 'bside', q: '', license: 'JoJo' },
+      { label: 'Studio Ghibli',   style: 'live', q: 'totoro', license: 'all' },
+      { label: 'Attack on Titan', style: 'live', q: 'eren', license: 'all' },
+      { label: 'Bleach',          style: 'live', q: 'ichigo', license: 'all' },
+      { label: 'Cyberpunk',       style: 'live', q: 'cyberpunk', license: 'all' },
+      { label: 'Evangelion',      style: 'live', q: 'evangelion', license: 'all' }
+    ]
+  },
+  {
+    id: 'gaming',
+    label: '🎮 Jeux',
+    chips: [
+      { label: 'Valorant',        style: 'valorant', q: '', license: 'all' },
+      { label: 'Pokémon',         style: 'pixel', q: '', license: 'all' },
+      { label: 'Zelda',           style: 'live', q: 'zelda', license: 'all' },
+      { label: 'Hollow Knight',   style: 'live', q: 'hollow', license: 'all' },
+      { label: 'Minecraft',       style: 'live', q: 'minecraft', license: 'all' },
+      { label: 'Genshin Impact',  style: 'live', q: 'genshin', license: 'all' },
+      { label: 'Arcane / LoL',    style: 'live', q: 'jinx', license: 'all' },
+      { label: 'Elden Ring',      style: 'live', q: 'elden', license: 'all' },
+      { label: 'Undertale',       style: 'live', q: 'sans', license: 'all' },
+      { label: 'Mario',           style: 'live', q: 'mario', license: 'all' },
+      { label: 'Kirby',           style: 'live', q: 'kirby', license: 'all' },
+      { label: 'Sonic',           style: 'live', q: 'sonic', license: 'all' },
+      { label: 'Star Wars',       style: 'live', q: 'vader', license: 'all' }
+    ]
+  },
+  {
+    id: 'moods',
+    label: '😺 Humeurs',
+    chips: [
+      { label: '😄 Content',      style: 'live', q: 'happy', license: 'all' },
+      { label: '😢 Triste',       style: 'live', q: 'sad', license: 'all' },
+      { label: '😡 Rage / Colère', style: 'live', q: 'angry', license: 'all' },
+      { label: '😴 Dodo / Chill', style: 'all',  q: 'dodo', license: 'all' },
+      { label: '💃 Danse',        style: 'live', q: 'dance', license: 'all' },
+      { label: '☕ Café / Focus', style: 'live', q: 'coffee', license: 'all' },
+      { label: '😂 Rire / Mème',  style: 'live', q: 'laugh', license: 'all' },
+      { label: '❤️ Amour',        style: 'live', q: 'love', license: 'all' },
+      { label: '😱 Choqué',       style: 'live', q: 'shock', license: 'all' },
+      { label: '🎵 Musique / Vibe', style: 'live', q: 'vibe', license: 'all' },
+      { label: '🏆 Gaming / GG',  style: 'all',  q: 'gg', license: 'all' }
+    ]
+  },
+  {
+    id: 'aesthetic',
+    label: '🎨 Styles',
+    chips: [
+      { label: 'B-SIDE Japonais', style: 'bside', q: '', license: 'all' },
+      { label: 'Pixel Art Animé', style: 'pixel', q: '', license: 'all' },
+      { label: 'Valorant Animés', style: 'valorant', q: '', license: 'all', animFilter: 'animated' },
+      { label: 'Néon / Cyber',    style: 'live', q: 'neon', license: 'all' },
+      { label: 'Chats & Animaux', style: 'bside', q: '', license: 'Chats & Animaux' },
+      { label: 'Espace & Lune',   style: 'live', q: 'space', license: 'all' },
+      { label: 'Crânes & Rock',   style: 'live', q: 'skull', license: 'all' },
+      { label: 'Sakura & Fleurs', style: 'live', q: 'sakura', license: 'all' }
+    ]
+  }
+];
+
+// French / multi-word franchise & mood aliases -> optimal 7TV search term
 const LIVE_QUERY_ALIASES = {
   'dragon ball': 'goku',
   'dragon ball z': 'goku',
@@ -49,9 +137,16 @@ const LIVE_QUERY_ALIASES = {
   'genshin impact': 'genshin',
   'studio ghibli': 'totoro',
   'ghibli': 'totoro',
+  'attack on titan': 'eren',
+  'snk': 'eren',
+  'attaque des titans': 'eren',
+  'bleach': 'ichigo',
+  'hunter x hunter': 'killua',
+  'hxh': 'killua',
   'star wars': 'vader',
   'dark vador': 'vader',
   'elden ring': 'elden',
+  'dark souls': 'souls',
   'arcane': 'jinx',
   'league of legends': 'jinx',
   'lol': 'jinx',
@@ -60,31 +155,155 @@ const LIVE_QUERY_ALIASES = {
   'ronflex': 'snorlax',
   'evoli': 'eevee',
   'ectoplasma': 'gengar',
+  'salameche': 'charmander',
+  'carapuce': 'squirtle',
+  'bulbizarre': 'bulbasaur',
+  'amphinobi': 'greninja',
+  'noctali': 'umbreon',
   'chat': 'cat',
   'chats': 'cat',
+  'chaton': 'cat',
   'chien': 'dog',
+  'chiens': 'dog',
   'renard': 'fox',
   'loup': 'wolf',
   'requin': 'shark',
+  'ours': 'bear',
+  'lapin': 'bunny',
+  'canard': 'duck',
   'grenouille': 'pepe',
   'fantome': 'ghost',
   'crane': 'skull',
+  'squelette': 'skeleton',
   'coeur': 'heart',
+  'amour': 'love',
+  'bisou': 'kiss',
+  'calin': 'hug',
+  'content': 'happy',
+  'joie': 'happy',
+  'heureux': 'happy',
+  'triste': 'sad',
+  'pleure': 'cry',
+  'colere': 'angry',
+  'enerve': 'angry',
+  'rage': 'rage',
+  'dodo': 'sleep',
+  'dormir': 'sleep',
+  'fatigue': 'tired',
+  'chill': 'comfy',
+  'danse': 'dance',
+  'fete': 'party',
+  'cafe': 'coffee',
+  'the': 'tea',
+  'manger': 'eat',
+  'pizza': 'pizza',
+  'ramen': 'ramen',
+  'rire': 'laugh',
+  'mdr': 'laugh',
+  'choc': 'shock',
+  'choque': 'shock',
+  'surpris': 'shock',
+  'musique': 'vibe',
+  'ecoute': 'jam',
   'feu': 'fire',
+  'flamme': 'fire',
+  'eclair': 'lightning',
   'etoile': 'star',
-  'lune': 'moon'
+  'lune': 'moon',
+  'soleil': 'sun',
+  'pluie': 'rain',
+  'espace': 'space',
+  'fleur': 'flower',
+  'epee': 'sword',
+  'samourai': 'samurai',
+  'code': 'coding',
+  'pc': 'gaming',
+  'travail': 'work'
 };
+
+// Local bilingual synonym expansion (so typing English OR French finds local French catalog items too)
+const LOCAL_SYNONYMS = {
+  cat: 'chat',
+  cats: 'chat',
+  dog: 'chien',
+  fox: 'renard',
+  wolf: 'loup',
+  ghost: 'fantome',
+  skull: 'crane',
+  heart: 'coeur',
+  fire: 'feu',
+  sleep: 'dormir',
+  dodo: 'dormir',
+  charizard: 'dracaufeu',
+  snorlax: 'ronflex',
+  eevee: 'evoli',
+  gengar: 'ectoplasma',
+  bulbasaur: 'bulbizarre',
+  squirtle: 'carapuce',
+  charmander: 'salameche',
+  umbreon: 'noctali',
+  greninja: 'amphinobi',
+  sword: 'epee',
+  flower: 'fleur',
+  moon: 'lune',
+  star: 'etoile',
+  coffee: 'cafe'
+};
+
+const SURPRISE_THEMES = [
+  'goku', 'pochita', 'frieren', 'gojo', 'luffy', 'jinx', 'zelda', 'hollow',
+  'cat', 'pikachu', 'naruto', 'totoro', 'cyberpunk', 'kirby', 'vibe', 'dance'
+];
 
 let cache = null;
 let itemById = null;
+let foldedIndex = null; // parallel array of folded searchable strings for instant accent-free search
 let liveTotalCount = DEFAULT_LIVE_TOTAL;
 
-// Bounded in-memory caches for live 7TV results & item lookup
-const liveQueryCache = new Map(); // key -> { ts, data }
-const liveItemCache = new Map();  // '7tv-<id>' -> catalog item
+const liveQueryCache = new Map();
+const liveItemCache = new Map();
 const LIVE_CACHE_TTL_MS = 90 * 1000;
-const MAX_LIVE_QUERIES = 80;
-const MAX_LIVE_ITEMS = 2500;
+const MAX_LIVE_QUERIES = 100;
+const MAX_LIVE_ITEMS = 3000;
+
+function foldText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Fast bounded Levenshtein distance for typo tolerance (returns > maxDist early)
+function editDistanceBounded(a, b, maxDist = 2) {
+  if (a === b) return 0;
+  const al = a.length;
+  const bl = b.length;
+  if (Math.abs(al - bl) > maxDist) return maxDist + 1;
+  if (!al) return bl;
+  if (!bl) return al;
+  let prev = new Array(bl + 1);
+  let cur = new Array(bl + 1);
+  for (let j = 0; j <= bl; j++) prev[j] = j;
+  for (let i = 1; i <= al; i++) {
+    cur[0] = i;
+    let rowMin = cur[0];
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= bl; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      cur[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    const tmp = prev;
+    prev = cur;
+    cur = tmp;
+  }
+  return prev[bl];
+}
 
 function loadCatalog() {
   if (cache) return cache;
@@ -92,10 +311,22 @@ function loadCatalog() {
     const raw = fs.readFileSync(CATALOG_PATH, 'utf8');
     cache = JSON.parse(raw);
     itemById = new Map();
-    for (const it of cache.items || []) itemById.set(it.id, it);
+    const items = cache.items || [];
+    foldedIndex = new Array(items.length);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      itemById.set(it.id, it);
+      const folded = foldText(`${it.n} ${it.l} ${it.t || ''}`);
+      foldedIndex[i] = {
+        full: folded,
+        name: foldText(it.n),
+        words: folded.split(' ').filter((w) => w.length >= 3)
+      };
+    }
   } catch {
     cache = { total: 0, styles: [], items: [] };
     itemById = new Map();
+    foldedIndex = [];
   }
   return cache;
 }
@@ -115,7 +346,8 @@ function getCatalogMeta() {
     total: localTotal,
     liveTotal: liveTotalCount,
     combinedTotal: localTotal + liveTotalCount,
-    styles: getAllStyles(cat)
+    styles: getAllStyles(cat),
+    universes: CATALOG_UNIVERSES
   };
 }
 
@@ -134,15 +366,20 @@ function rememberLiveItem(item) {
   }
 }
 
+function resolveAnimFilter(params = {}) {
+  if (params.animFilter === 'animated' || params.animFilter === 'static' || params.animFilter === 'all') {
+    return params.animFilter;
+  }
+  return params.animOnly ? 'animated' : 'all';
+}
+
 function normalizeLiveQuery(rawQ, license) {
   const cleanQ = String(rawQ || '').trim();
   if (cleanQ) {
-    const folded = cleanQ
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim();
+    const folded = foldText(cleanQ);
     if (LIVE_QUERY_ALIASES[folded]) return LIVE_QUERY_ALIASES[folded];
+    const parts = folded.split(' ').filter(Boolean);
+    if (parts.length === 1 && LIVE_QUERY_ALIASES[parts[0]]) return LIVE_QUERY_ALIASES[parts[0]];
     return cleanQ;
   }
   if (license && license !== 'all' && license !== 'Tendances') {
@@ -215,9 +452,10 @@ async function resolveCatalogItemAsync(id) {
   }
 }
 
-async function queryLive7tv({ q = '', license = 'all', animOnly = false, page = 1, pageSize = 48 } = {}) {
+async function queryLive7tv({ q = '', license = 'all', animOnly = false, animFilter, page = 1, pageSize = 48 } = {}) {
   const cat = loadCatalog();
   const localTotal = cat.total || 0;
+  const af = resolveAnimFilter({ animOnly, animFilter });
   const size = Math.max(12, Math.min(72, Number(pageSize) || 48));
   const curPage = Math.max(1, Math.min(200, Number(page) || 1));
   const searchTerm = normalizeLiveQuery(q, license);
@@ -226,7 +464,7 @@ async function queryLive7tv({ q = '', license = 'all', animOnly = false, page = 
       ? license
       : (q ? String(q).trim() : 'Multi-Licences');
 
-  const cacheKey = `${searchTerm}|${animOnly ? 1 : 0}|${curPage}|${size}`;
+  const cacheKey = `${searchTerm}|${af}|${curPage}|${size}`;
   const cached = liveQueryCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < LIVE_CACHE_TTL_MS) {
     return {
@@ -239,7 +477,10 @@ async function queryLive7tv({ q = '', license = 'all', animOnly = false, page = 
   }
 
   const filter = { category: 'TOP' };
-  if (animOnly) filter.animated = true;
+  if (af === 'animated') filter.animated = true;
+
+  // For static-only on 7TV (which lacks an animated:false filter in GQL), fetch a wider slice & filter client-side
+  const fetchLimit = af === 'static' ? Math.min(100, size * 2) : size;
 
   try {
     const controller = new AbortController();
@@ -251,7 +492,7 @@ async function queryLive7tv({ q = '', license = 'all', animOnly = false, page = 
       body: JSON.stringify({
         query:
           'query($q: String!, $page: Int!, $limit: Int!, $filter: EmoteSearchFilter) { emotes(query: $q, page: $page, limit: $limit, filter: $filter) { count items { id name animated listed flags host { url files { name format } } } } }',
-        variables: { q: searchTerm, page: curPage, limit: size, filter }
+        variables: { q: searchTerm, page: curPage, limit: fetchLimit, filter }
       })
     });
     clearTimeout(timer);
@@ -262,14 +503,17 @@ async function queryLive7tv({ q = '', license = 'all', animOnly = false, page = 
     if (!payload) throw new Error('Empty 7TV payload');
 
     const total = Number(payload.count || 0);
-    if (!searchTerm && !animOnly && total > 1000000) {
+    if (!searchTerm && af === 'all' && total > 1000000) {
       liveTotalCount = total;
     }
 
-    const items = (payload.items || [])
+    let items = (payload.items || [])
       .filter((it) => it && it.listed !== false)
+      .filter((it) => af !== 'static' || !it.animated)
       .map((it) => map7tvEmote(it, licenseLabel))
       .filter(Boolean);
+
+    if (items.length > size) items = items.slice(0, size);
 
     const totalPages = Math.max(1, Math.min(200, Math.ceil(total / size)));
     const result = {
@@ -311,22 +555,29 @@ async function queryLive7tv({ q = '', license = 'all', animOnly = false, page = 
   }
 }
 
-function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false, page = 1, pageSize = 48 } = {}) {
+function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false, animFilter, page = 1, pageSize = 48 } = {}) {
   const cat = loadCatalog();
   const localTotal = cat.total || 0;
-  const terms = String(q || '')
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const af = resolveAnimFilter({ animOnly, animFilter });
+  const foldedQ = foldText(q);
+  const rawTerms = foldedQ.split(' ').filter(Boolean);
+  // Expand each term with optional FR/EN synonym so both "cat" & "chat" or "charizard" & "dracaufeu" match locally
+  const termGroups = rawTerms.map((t) => {
+    const alts = [t];
+    if (LOCAL_SYNONYMS[t]) alts.push(LOCAL_SYNONYMS[t]);
+    if (LIVE_QUERY_ALIASES[t]) alts.push(LIVE_QUERY_ALIASES[t]);
+    return [...new Set(alts)];
+  });
 
-  // Filter by style + animOnly first so license pill counts reflect the active style cleanly
+  const items = cat.items || [];
   const styleFiltered = [];
   const licCounts = new Map();
-  for (const it of cat.items || []) {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
     if (style && style !== 'all' && it.s !== style) continue;
-    if (animOnly && !it.a) continue;
-    styleFiltered.push(it);
+    if (af === 'animated' && !it.a) continue;
+    if (af === 'static' && it.a) continue;
+    styleFiltered.push({ it, idx: i });
     licCounts.set(it.l, (licCounts.get(it.l) || 0) + 1);
   }
 
@@ -335,22 +586,84 @@ function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false
     .slice(0, 14)
     .map(([name, count]) => ({ name, count }));
 
-  const matched = [];
-  for (const it of styleFiltered) {
+  const scored = [];
+  for (const { it, idx } of styleFiltered) {
     if (license && license !== 'all' && it.l !== license) continue;
-    if (terms.length) {
-      let ok = true;
-      for (const term of terms) {
-        if (!it.t.includes(term) && !it.n.toLowerCase().includes(term)) {
-          ok = false;
+    if (!termGroups.length) {
+      scored.push({ it, score: 1 });
+      continue;
+    }
+    const fi = foldedIndex[idx];
+    let ok = true;
+    let score = 0;
+    for (const alts of termGroups) {
+      let termHit = false;
+      for (const alt of alts) {
+        if (fi.name === alt) {
+          score += 100;
+          termHit = true;
+          break;
+        }
+        if (fi.name.startsWith(alt)) {
+          score += 50;
+          termHit = true;
+          break;
+        }
+        if (fi.name.includes(alt)) {
+          score += 30;
+          termHit = true;
+          break;
+        }
+        if (fi.full.includes(alt)) {
+          score += 12;
+          termHit = true;
           break;
         }
       }
-      if (!ok) continue;
+      if (!termHit) {
+        ok = false;
+        break;
+      }
     }
-    matched.push(it);
+    if (ok) scored.push({ it, score });
   }
 
+  // Typo-tolerant fuzzy fallback if exact substring search returned 0 results (e.g. "pikchu", "dracofeu", "lufy")
+  let fuzzyUsed = false;
+  if (scored.length === 0 && rawTerms.length > 0 && rawTerms.every((t) => t.length >= 4)) {
+    for (const { it, idx } of styleFiltered) {
+      if (license && license !== 'all' && it.l !== license) continue;
+      const fi = foldedIndex[idx];
+      let allMatched = true;
+      let distSum = 0;
+      for (const term of rawTerms) {
+        const maxD = term.length >= 7 ? 2 : 1;
+        let best = maxD + 1;
+        for (const w of fi.words) {
+          const d = editDistanceBounded(term, w, maxD);
+          if (d < best) {
+            best = d;
+            if (best === 0) break;
+          }
+        }
+        if (best > maxD) {
+          allMatched = false;
+          break;
+        }
+        distSum += best;
+      }
+      if (allMatched) {
+        scored.push({ it, score: 10 - distSum });
+        fuzzyUsed = true;
+      }
+    }
+  }
+
+  if (termGroups.length) {
+    scored.sort((a, b) => b.score - a.score);
+  }
+
+  const matched = scored.map((s) => s.it);
   const size = Math.max(12, Math.min(96, Number(pageSize) || 48));
   const totalPages = Math.max(1, Math.ceil(matched.length / size));
   const curPage = Math.max(1, Math.min(totalPages, Number(page) || 1));
@@ -358,6 +671,7 @@ function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false
 
   return {
     source: 'local',
+    fuzzy: fuzzyUsed,
     offline: false,
     total: matched.length,
     grandTotal: localTotal + liveTotalCount,
@@ -372,30 +686,93 @@ function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false
   };
 }
 
+async function querySurpriseMe({ animOnly = false, animFilter, pageSize = 48 } = {}) {
+  const cat = loadCatalog();
+  const localTotal = cat.total || 0;
+  const af = resolveAnimFilter({ animOnly, animFilter });
+  const size = Math.max(12, Math.min(72, Number(pageSize) || 48));
+
+  // Sample 24 random local curated stickers (filtered by animFilter)
+  const localPool = (cat.items || []).filter((it) => {
+    if (af === 'animated') return Boolean(it.a);
+    if (af === 'static') return !it.a;
+    return true;
+  });
+  const localPick = [];
+  const usedIdx = new Set();
+  const localTarget = Math.min(24, localPool.length);
+  while (localPick.length < localTarget && usedIdx.size < localPool.length) {
+    const r = Math.floor(Math.random() * localPool.length);
+    if (!usedIdx.has(r)) {
+      usedIdx.add(r);
+      localPick.push(localPool[r]);
+    }
+  }
+
+  // Plus 24 live popular stickers from a random fun theme!
+  const theme = SURPRISE_THEMES[Math.floor(Math.random() * SURPRISE_THEMES.length)];
+  const randomPage = 1 + Math.floor(Math.random() * 3);
+  const liveRes = await queryLive7tv({ q: theme, animFilter: af, page: randomPage, pageSize: 24 });
+  const combined = [];
+  const maxLen = Math.max(localPick.length, liveRes.items.length);
+  for (let i = 0; i < maxLen && combined.length < size; i++) {
+    if (localPick[i]) combined.push(localPick[i]);
+    if (liveRes.items[i] && combined.length < size) combined.push(liveRes.items[i]);
+  }
+
+  return {
+    source: 'surprise',
+    surpriseTheme: theme,
+    offline: liveRes.offline,
+    total: combined.length,
+    grandTotal: localTotal + liveTotalCount,
+    localTotal,
+    liveTotal: liveTotalCount,
+    page: 1,
+    pageSize: size,
+    totalPages: 1,
+    styles: getAllStyles(cat),
+    licenses: [],
+    items: combined
+  };
+}
+
 async function queryCatalogAsync(params = {}) {
+  if (params.mode === 'random') {
+    return querySurpriseMe(params);
+  }
   const style = params.style || 'all';
   if (style === 'live') {
     return queryLive7tv(params);
   }
   const localRes = queryCatalog(params);
-  // Smart universal search: if user searches in "Tous" for a license not in local 9k (e.g. Frieren, Goku, Pochita, Zelda, Hollow Knight...)
-  // automatically query the 1.76M+ live engine so every license works seamlessly right from the main search bar!
+  // Unified Smart Hybrid Search: whenever the user searches in "Tous", combine best local French matches + live 1.76M+ results!
   const q = String(params.q || '').trim();
-  if (style === 'all' && q && (params.license === 'all' || !params.license) && localRes.total < 6) {
+  const page = Number(params.page || 1);
+  const pageSize = Number(params.pageSize || 48);
+  if (style === 'all' && q && (params.license === 'all' || !params.license)) {
     const liveRes = await queryLive7tv({
       q,
       license: 'all',
       animOnly: Boolean(params.animOnly),
-      page: params.page || 1,
-      pageSize: params.pageSize || 48
+      animFilter: params.animFilter,
+      page,
+      pageSize
     });
     if (!liveRes.offline && liveRes.items.length > 0) {
-      const mergedItems = Number(params.page || 1) === 1
-        ? [...localRes.items, ...liveRes.items].slice(0, Number(params.pageSize || 48))
-        : liveRes.items;
+      let mergedItems;
+      if (page === 1) {
+        // Keep up to 16 best curated local hits first, then seamlessly fill with top live multi-license hits!
+        const topLocal = localRes.items.slice(0, 16);
+        const remaining = Math.max(0, pageSize - topLocal.length);
+        mergedItems = [...topLocal, ...liveRes.items.slice(0, remaining)];
+      } else {
+        mergedItems = liveRes.items;
+      }
       return {
         ...liveRes,
-        source: 'hybrid',
+        source: localRes.items.length > 0 ? 'hybrid' : 'live',
+        fuzzy: localRes.fuzzy,
         total: localRes.total + liveRes.total,
         items: mergedItems,
         licenses: localRes.licenses
@@ -407,6 +784,7 @@ async function queryCatalogAsync(params = {}) {
 
 module.exports = {
   LIVE_LICENSES,
+  CATALOG_UNIVERSES,
   getCatalogMeta,
   getCatalogItem,
   resolveCatalogItemAsync,

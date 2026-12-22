@@ -198,6 +198,14 @@ test('Web Server: full HTTP API parity & path-traversal protection', async () =>
     assert.ok(liveAll.items.length >= 10, `Expected live items returned, got ${liveAll.items.length}`);
     const liveMulti = await queryCatalogAsync({ style: 'all', q: 'frieren', page: 1, pageSize: 12 });
     assert.ok(liveMulti.total >= 100, `Expected auto-hybrid live fallback for Frieren, got ${liveMulti.total}`);
+    // Bilingual + Typo tolerance + Static filter + Surprise Me
+    assert.ok(Array.isArray(meta.universes) && meta.universes.length >= 5, 'Expected >= 5 explorer universes');
+    const typoRes = queryCatalog({ q: 'pikchu', style: 'pixel' });
+    assert.ok(typoRes.total >= 1 && typoRes.fuzzy === true, `Expected fuzzy match for pikchu, got ${typoRes.total}`);
+    const staticOnly = queryCatalog({ style: 'valorant', animFilter: 'static' });
+    assert.ok(staticOnly.items.every((it) => !it.a), 'Static filter must exclude animated stickers');
+    const surpriseRes = await queryCatalogAsync({ mode: 'random', pageSize: 24 });
+    assert.ok(surpriseRes.items.length >= 20, `Expected >= 20 surprise items, got ${surpriseRes.items.length}`);
     const catHttp = await fetch(`${baseUrl}/api/stickers/catalog?style=live&license=Dragon%20Ball&pageSize=12`);
     assert.equal(catHttp.status, 200);
     const catJson = await catHttp.json();
