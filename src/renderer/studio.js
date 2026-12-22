@@ -1254,7 +1254,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                       <label class="color-field"><span>Principale</span><input type="color" class="color-picker" value="${esc(draft.color)}" data-act="draft-color-picker" /></label>
                       <label class="color-field"><span>Secondaire</span><input type="color" class="color-picker" value="${esc(draft.color2 || '#33ccff')}" data-act="draft-color2-picker" /></label>
                     </div>`
-                  : ''
+                  : (draft.finish === 'vinyl-color' || glow > 0
+                      ? `<div class="studio-label" style="margin-top:12px;">Couleur du contour & du néon</div>
+                        <div class="swatch-row">
+                          ${ACCENTS.map(
+                            (a) => `<button class="swatch-btn ${(draft.color || '').toLowerCase() === a.hex.toLowerCase() ? 'selected' : ''}" data-draft-swatch="${a.hex}" style="--sw:${a.hex}" title="${a.name}"></button>`
+                          ).join('')}
+                          <label class="color-field" style="margin-left:auto;"><span>Libre</span><input type="color" class="color-picker" value="${esc(draft.color || '#ff2e97')}" data-act="draft-color-picker" /></label>
+                        </div>`
+                      : '')
               }
             </div>
 
@@ -1418,7 +1426,15 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
                   <label class="color-field"><span>Principale</span><input type="color" class="color-picker" value="${esc(s.color || '#33ccff')}" data-act="insp-color-picker" /></label>
                   <label class="color-field"><span>Secondaire</span><input type="color" class="color-picker" value="${esc(s.color2 || '#ffffff')}" data-act="insp-color2-picker" /></label>
                 </div>`
-              : ''
+              : (curFinish === 'vinyl-color' || glow > 0
+                  ? `<div class="studio-label" style="margin-top:12px;">Couleur du contour & du néon</div>
+                    <div class="swatch-row">
+                      ${ACCENTS.map(
+                        (a) => `<button class="swatch-btn ${(s.color || '').toLowerCase() === a.hex.toLowerCase() ? 'selected' : ''}" data-insp-swatch="${a.hex}" style="--sw:${a.hex}" title="${a.name}"></button>`
+                      ).join('')}
+                      <label class="color-field" style="margin-left:auto;"><span>Libre</span><input type="color" class="color-picker" value="${esc(s.color || '#ff2e97')}" data-act="insp-color-picker" /></label>
+                    </div>`
+                  : '')
           }
         </div>
 
@@ -1962,6 +1978,20 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const dAnim = e.target.closest('[data-draft-anim]');
     if (dAnim) { draft.anim = dAnim.dataset.draftAnim; render(); return; }
 
+    const dSw = e.target.closest('[data-draft-swatch]');
+    if (dSw) {
+      draft.color = dSw.dataset.draftSwatch;
+      render();
+      return;
+    }
+
+    const iSw = e.target.closest('[data-insp-swatch]');
+    if (iSw && selectedStickerId) {
+      state = await api.updateSticker(selectedStickerId, { color: iSw.dataset.inspSwatch });
+      render();
+      return;
+    }
+
     const dPal = e.target.closest('[data-draft-palette]');
     if (dPal) {
       const p = PALETTES.find((x) => x.id === dPal.dataset.draftPalette);
@@ -2300,6 +2330,20 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       draft.value = el.value;
       draft.name = el.value.slice(0, 22);
       updateVisualWrapOnly('draft', { ...draft, kind: creatorMode });
+      return;
+    }
+    if (el.dataset.act === 'draft-color-picker') {
+      draft.color = el.value;
+      updateVisualWrapOnly('draft', { ...draft, kind: creatorMode });
+      return;
+    }
+    if (el.dataset.act === 'insp-color-picker' && selectedStickerId) {
+      const cur = getSelectedSticker();
+      if (cur) {
+        cur.color = el.value;
+        updateVisualWrapOnly('insp', cur);
+        api.updateSticker(selectedStickerId, { color: el.value, _live: true });
+      }
       return;
     }
     if (el.dataset.act === 'bg-opacity') {
