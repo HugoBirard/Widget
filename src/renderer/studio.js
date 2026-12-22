@@ -604,10 +604,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
         <div class="preview-inner">${window.renderStickerVisual(s)}</div>
       </div>
 
-      ${
-        creatorMode === 'library'
-          ? ''
-          : `<div class="studio-section">
+      <div class="studio-section">
         <div class="studio-label">Finition & Contour Autocollant</div>
         <div class="pill-row">
           ${FINISHES.map(
