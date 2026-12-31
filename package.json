@@ -25,7 +25,7 @@
   "homepage": "https://github.com/HugoBirard/Widget",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^35.0.0",
+    "electron": "^42.11.16",
     "electron-builder": "^26.18.0"
   },
   "build": {
