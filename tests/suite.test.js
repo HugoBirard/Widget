@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -9,7 +10,7 @@ const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adwaita-widgets-test-')
 process.env.ADWAITA_WIDGETS_CONFIG_DIR = tmpCfgDir;
 
 const { WIDGET_REGISTRY, WIDGET_META, DEFAULT_WIDGETS, BUILTIN_PROFILES } = require('../src/shared/widget-registry');
-const { DEFAULT_CONFIG, loadConfig, saveConfig, applyConfigPatch } = require('../src/shared/config');
+const { DEFAULT_CONFIG, STICKERS_DIR, loadConfig, saveConfig, applyConfigPatch, deepMerge } = require('../src/shared/config');
 const { getSystemStats } = require('../src/shared/system');
 const { getAgentsSnapshot } = require('../src/shared/agents');
 const { getRecapSnapshot, getRecapDocument, resolveRecapFile, markRecapOpened, setRecapReadState } = require('../src/shared/recaps');
@@ -18,7 +19,9 @@ const { getWeather } = require('../src/shared/weather');
 const { getQuotes } = require('../src/shared/finance');
 const { getMediaStatus } = require('../src/shared/media');
 const { createAutoGameModeWatcher } = require('../src/modules/gamemode');
-const { getCatalogMeta, queryCatalog, queryCatalogAsync, isAllowedStickerUrl } = require('../src/shared/sticker-catalog');
+const { getCatalogMeta, queryCatalog, queryCatalogAsync, isAllowedStickerUrl, hasValidImageMagicBytes } = require('../src/shared/sticker-catalog');
+const { applyWallpaperFile, resolveStickerToLocalUri } = require('../src/shared/sticker-bomb');
+const { esc: recapEsc, formatInline: recapFormatInline } = require('../src/renderer/recap-reader');
 const { createWebServer } = require('../src/web/server');
 
 test.after(() => {
@@ -325,4 +328,158 @@ test('Web Server: full HTTP API parity & path-traversal protection', async () =>
   } finally {
     server.close();
   }
+});
+
+test('Security: deepMerge blocks prototype pollution (__proto__, constructor, prototype)', () => {
+  const payload = JSON.parse(
+    '{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted2":true}},"prototype":{"polluted3":true},"safe":42}'
+  );
+  const merged = deepMerge({ a: 1 }, payload);
+  assert.equal(merged.safe, 42);
+  assert.equal(({}).polluted, undefined);
+  assert.equal(({}).polluted2, undefined);
+  assert.equal(({}).polluted3, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged, 'constructor'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged, 'prototype'), false);
+});
+
+test('Security: Web Server blocks DNS rebinding Host, cross-site GET /api/*, wrong-port Origin, bad URI, >2MB body, and sandboxes /stickers/*.svg', async () => {
+  const server = createWebServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  const rawHttp = (method, reqPath, headers = {}, body = null) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { hostname: '127.0.0.1', port, method, path: reqPath, headers },
+        (res) => {
+          let data = '';
+          res.on('data', (chunk) => { data += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
+        }
+      );
+      req.on('error', reject);
+      if (body) req.write(body);
+      req.end();
+    });
+
+  try {
+    // DNS rebinding Host header blocked on GET /api/* and GET /
+    const rebindApi = await rawHttp('GET', '/api/config', { Host: 'evil.rebind.test' });
+    assert.equal(rebindApi.status, 403);
+
+    const rebindAgents = await rawHttp('GET', '/api/agents', { Host: `127.0.0.1:${port + 1}` });
+    assert.equal(rebindAgents.status, 403);
+
+    const rebindRoot = await rawHttp('GET', '/', { Host: 'evil.rebind.test' });
+    assert.equal(rebindRoot.status, 403);
+
+    // Cross-site GET on /api/* blocked
+    const crossSiteGet = await rawHttp('GET', '/api/recaps', {
+      Host: `127.0.0.1:${port}`,
+      'Sec-Fetch-Site': 'cross-site'
+    });
+    assert.equal(crossSiteGet.status, 403);
+
+    // Wrong-port Origin on POST blocked
+    const wrongPortOrigin = await rawHttp(
+      'POST',
+      '/api/config',
+      {
+        Host: `127.0.0.1:${port}`,
+        Origin: `http://127.0.0.1:${port + 1}`,
+        'Content-Type': 'application/json'
+      },
+      JSON.stringify({ city: 'Evil' })
+    );
+    assert.equal(wrongPortOrigin.status, 403);
+
+    // Malformed URI encoding returns 400 cleanly
+    const badUri = await rawHttp('GET', '/stickers/%E0%A4%A', { Host: `127.0.0.1:${port}` });
+    assert.equal(badUri.status, 400);
+
+    // /shared/widget-registry.js includes SECURITY_HEADERS
+    const reg = await rawHttp('GET', '/shared/widget-registry.js', { Host: `127.0.0.1:${port}` });
+    assert.equal(reg.status, 200);
+    assert.equal(reg.headers['x-content-type-options'], 'nosniff');
+    assert.equal(reg.headers['x-frame-options'], 'DENY');
+
+    // /stickers/*.svg served with strict sandboxed CSP + SECURITY_HEADERS
+    fs.mkdirSync(STICKERS_DIR, { recursive: true });
+    const testSvg = path.join(STICKERS_DIR, 'sec-test.svg');
+    fs.writeFileSync(testSvg, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 'utf8');
+    const svgRes = await rawHttp('GET', '/stickers/sec-test.svg', { Host: `127.0.0.1:${port}` });
+    assert.equal(svgRes.status, 200);
+    assert.equal(svgRes.headers['x-content-type-options'], 'nosniff');
+    assert.equal(svgRes.headers['x-frame-options'], 'DENY');
+    assert.ok((svgRes.headers['content-security-policy'] || '').includes("default-src 'none'"));
+    assert.ok((svgRes.headers['content-security-policy'] || '').includes('sandbox'));
+
+    // Sticker opacity coerced & clamped to [0, 1]
+    const opRes = await rawHttp(
+      'POST',
+      '/api/stickers',
+      { Host: `127.0.0.1:${port}`, 'Content-Type': 'application/json' },
+      JSON.stringify({ name: 'ClampTest', kind: 'builtin', value: 'torii', opacity: '1;background:url(x)' })
+    );
+    assert.equal(opRes.status, 200);
+    const created = JSON.parse(opRes.body).stickers.find((s) => s.name === 'ClampTest');
+    assert.equal(created.opacity, 0.96);
+
+    // Oversized body (>2MB) returns 413
+    const bigBody = JSON.stringify({ pad: 'A'.repeat(2 * 1024 * 1024 + 512) });
+    const bigRes = await rawHttp(
+      'POST',
+      '/api/config',
+      { Host: `127.0.0.1:${port}`, 'Content-Type': 'application/json' },
+      bigBody
+    );
+    assert.equal(bigRes.status, 413);
+  } finally {
+    server.close();
+  }
+});
+
+test('Security: applyWallpaperFile & resolveStickerToLocalUri block path traversal, raw file://, and non-PokeAPI GitHub URLs', async () => {
+  const outsidePng = path.join(tmpCfgDir, 'outside.png');
+  fs.writeFileSync(outsidePng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0]));
+
+  const resAbs = await applyWallpaperFile(outsidePng);
+  assert.equal(resAbs.ok, false);
+
+  const resTrav = await applyWallpaperFile('..\\..\\package.json');
+  assert.equal(resTrav.ok, false);
+
+  const resBadExt = await applyWallpaperFile('evil.ps1');
+  assert.equal(resBadExt.ok, false);
+
+  assert.equal(await resolveStickerToLocalUri({ srcUrl: 'file:///C:/Windows/win.ini' }, STICKERS_DIR), null);
+  assert.equal(await resolveStickerToLocalUri({ localPath: outsidePng }, STICKERS_DIR), null);
+  assert.equal(await resolveStickerToLocalUri({ value: outsidePng }, STICKERS_DIR), null);
+
+  assert.equal(isAllowedStickerUrl('https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png'), true);
+  assert.equal(isAllowedStickerUrl('https://raw.githubusercontent.com/attacker/repo/main/evil.png'), false);
+
+  assert.equal(hasValidImageMagicBytes(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])), true);
+  assert.equal(hasValidImageMagicBytes(Buffer.from('<html><body>not an image</body></html>')), false);
+});
+
+test('Security: recap-reader formatInline escapes single quotes and prevents link/code-placeholder attribute breakout', () => {
+  assert.equal(recapEsc("a'b\"c<d>&e"), 'a&#39;b&quot;c&lt;d&gt;&amp;e');
+
+  // Code placeholder inside markdown link href must NEVER break out of href="..."
+  const breakout = recapFormatInline('[click](https://example.com/`"onerror=alert(1)`)');
+  assert.equal(breakout.includes('<a '), false);
+  assert.equal(breakout.includes('href='), false);
+  assert.equal(breakout.includes('\u0000'), false);
+
+  // javascript: and data: links must NOT become clickable anchors
+  const jsLink = recapFormatInline('[xss](javascript:alert(1))');
+  assert.equal(jsLink.includes('<a '), false);
+  assert.equal(jsLink.includes('href='), false);
+
+  // Valid https link still renders cleanly with escaped query string
+  const validLink = recapFormatInline('[Repo](https://github.com/HugoBirard/Widget?a=1&b=2)');
+  assert.ok(validLink.includes('<a class="rr-link" href="https://github.com/HugoBirard/Widget?a=1&amp;b=2"'));
 });

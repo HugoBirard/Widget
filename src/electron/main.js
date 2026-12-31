@@ -1,8 +1,53 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { fileURLToPath } = require('url');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, shell, session } = require('electron');
+
+const POWERSHELL_EXE = path.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe'
+);
+const RENDERER_HTML_PATH = path.resolve(__dirname, '..', 'renderer', 'index.html');
+const ALLOWED_TRIGGER_TABS = new Set(['style', 'display', 'stickers', 'settings', 'catalog']);
+
+function assertTrustedSender(event) {
+  const senderUrl = String(event?.senderFrame?.url || event?.sender?.getURL?.() || '');
+  let parsed;
+  try {
+    parsed = new URL(senderUrl);
+  } catch {
+    throw new Error('Untrusted IPC sender');
+  }
+  if (parsed.protocol !== 'file:') {
+    throw new Error('Untrusted IPC sender protocol');
+  }
+  let resolvedPath = '';
+  try {
+    resolvedPath = path.resolve(fileURLToPath(parsed));
+  } catch {
+    throw new Error('Untrusted IPC sender path');
+  }
+  if (resolvedPath.toLowerCase() !== RENDERER_HTML_PATH.toLowerCase()) {
+    throw new Error('Untrusted IPC sender path');
+  }
+  if (event?.senderFrame && event?.sender?.mainFrame && event.senderFrame !== event.sender.mainFrame) {
+    throw new Error('Untrusted IPC subframe sender');
+  }
+}
+
+function isRegularFile(filePath) {
+  try {
+    const st = fs.lstatSync(filePath);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
 const { loadConfig, saveConfig, ensureStickersDir, STICKERS_DIR, DEFAULT_CONFIG, applyConfigPatch } = require('../shared/config');
 const { BUILTIN_PROFILES } = require('../shared/widget-registry');
 const stickerBomb = require('../shared/sticker-bomb');
@@ -66,7 +111,7 @@ function startPinHelper() {
   if (!fs.existsSync(scriptPath)) return;
   pinHelperReady = false;
   pinHelper = spawn(
-    'powershell.exe',
+    POWERSHELL_EXE,
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
     { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
   );
@@ -862,9 +907,16 @@ function rebuildTrayMenu() {
 // =============================================================================
 // IPC HANDLERS
 // =============================================================================
-ipcMain.handle('get-config', () => getClientState());
+function handleTrusted(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    assertTrustedSender(event);
+    return handler(event, ...args);
+  });
+}
 
-ipcMain.handle('update-config', (_event, patch) => {
+handleTrusted('get-config', () => getClientState());
+
+handleTrusted('update-config', (_event, patch) => {
   config = applyConfigPatch(config, patch);
   // Auto-enable widgets module if user explicitly turns on any individual widget
   if (patch.widgets && Object.values(patch.widgets).some((w) => w && w.enabled === true)) {
@@ -885,33 +937,35 @@ ipcMain.handle('update-config', (_event, patch) => {
   return getClientState();
 });
 
-ipcMain.handle('toggle-module', (_event, { name, enabled } = {}) => {
+handleTrusted('toggle-module', (_event, { name, enabled } = {}) => {
   trackFeature(`module.toggle.${String(name || 'unknown')}`, { config });
   return toggleModule(name, enabled);
 });
 
-ipcMain.handle('open-external', (_event, targetUrl) => {
-  const s = String(targetUrl || '').trim();
-  if (/^https?:\/\//i.test(s)) {
-    shell.openExternal(s);
-    return true;
-  }
+handleTrusted('open-external', (_event, targetUrl) => {
+  try {
+    const parsed = new URL(String(targetUrl || '').trim());
+    if (parsed.protocol === 'https:') {
+      shell.openExternal(parsed.href);
+      return true;
+    }
+  } catch {}
   return false;
 });
 
-ipcMain.handle('toggle-edit-mode', () => {
+handleTrusted('toggle-edit-mode', () => {
   trackFeature('mode.edit_toggle', { config });
   setEditMode(config.locked);
   return getClientState();
 });
 
-ipcMain.handle('toggle-peek-mode', () => {
+handleTrusted('toggle-peek-mode', () => {
   trackFeature('mode.peek_toggle', { config });
   togglePeekMode();
   return getClientState();
 });
 
-ipcMain.handle('reset-positions', () => {
+handleTrusted('reset-positions', () => {
   resetPositions();
   return getClientState();
 });
@@ -926,7 +980,7 @@ function persistWindowBounds(win, explicitBounds = null) {
   stickersModule.persistBounds(win, b);
 }
 
-ipcMain.handle('drag-start', (event) => {
+handleTrusted('drag-start', (event) => {
   if (config.locked) return false;
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
@@ -937,7 +991,7 @@ ipcMain.handle('drag-start', (event) => {
   return true;
 });
 
-ipcMain.handle('drag-step', (event) => {
+handleTrusted('drag-step', (event) => {
   if (config.locked) return false;
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
@@ -960,7 +1014,7 @@ ipcMain.handle('drag-step', (event) => {
   return true;
 });
 
-ipcMain.handle('drag-end', (event) => {
+handleTrusted('drag-end', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
   const s = dragSessions.get(win.id);
@@ -974,7 +1028,7 @@ function getWindowMinSize(win) {
   return widgetsModule.getMinSize(win) || { minW: 60, minH: 60 };
 }
 
-ipcMain.handle('resize-start', (event) => {
+handleTrusted('resize-start', (event) => {
   if (config.locked) return false;
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
@@ -996,7 +1050,7 @@ ipcMain.handle('resize-start', (event) => {
   return true;
 });
 
-ipcMain.handle('resize-step', (event) => {
+handleTrusted('resize-step', (event) => {
   if (config.locked) return false;
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
@@ -1018,7 +1072,7 @@ ipcMain.handle('resize-step', (event) => {
   return true;
 });
 
-ipcMain.handle('resize-end', (event) => {
+handleTrusted('resize-end', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
   const s = resizeSessions.get(win.id);
@@ -1028,7 +1082,7 @@ ipcMain.handle('resize-end', (event) => {
   return true;
 });
 
-ipcMain.handle('set-input-focus', (event, enabled) => {
+handleTrusted('set-input-focus', (event, enabled) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
   if (enabled) {
@@ -1045,41 +1099,41 @@ ipcMain.handle('set-input-focus', (event, enabled) => {
   return true;
 });
 
-ipcMain.handle('open-studio', (_event, tab = 'style') => {
+handleTrusted('open-studio', (_event, tab = 'style') => {
   trackFeature('studio.open', { config });
   openStudioWindow(tab);
   return true;
 });
 
-ipcMain.handle('pick-sticker-image', () => stickersModule.pickImage());
+handleTrusted('pick-sticker-image', () => stickersModule.pickImage());
 
-ipcMain.handle('list-sticker-library', () => stickersModule.listLibrary());
+handleTrusted('list-sticker-library', () => stickersModule.listLibrary());
 
-ipcMain.handle('add-library-sticker', (_event, fileName) => {
+handleTrusted('add-library-sticker', (_event, fileName) => {
   stickersModule.importFromLibrary(fileName);
   syncWindows();
   return getClientState();
 });
 
-ipcMain.handle('query-sticker-catalog', async (_event, params) => stickersModule.queryCatalog(params || {}));
+handleTrusted('query-sticker-catalog', async (_event, params) => stickersModule.queryCatalog(params || {}));
 
-ipcMain.handle('add-catalog-sticker', async (_event, itemId) => {
+handleTrusted('add-catalog-sticker', async (_event, itemId) => {
   trackFeature('studio.sticker_add', { config });
   await stickersModule.importFromCatalog(itemId);
   syncWindows();
   return getClientState();
 });
 
-ipcMain.handle('open-sticker-folder', () => stickersModule.openLibraryFolder());
+handleTrusted('open-sticker-folder', () => stickersModule.openLibraryFolder());
 
-ipcMain.handle('add-sticker', (_event, sticker) => {
+handleTrusted('add-sticker', (_event, sticker) => {
   trackFeature('studio.sticker_add', { config });
   stickersModule.add(sticker);
   syncWindows();
   return getClientState();
 });
 
-ipcMain.handle('update-sticker', (_event, { id, patch }) => {
+handleTrusted('update-sticker', (_event, { id, patch }) => {
   stickersModule.update(id, patch);
   const payload = getClientState();
   if (patch && Object.prototype.hasOwnProperty.call(patch, 'enabled')) {
@@ -1094,62 +1148,62 @@ ipcMain.handle('update-sticker', (_event, { id, patch }) => {
   return payload;
 });
 
-ipcMain.handle('upscale-sticker', async (_event, id) => {
+handleTrusted('upscale-sticker', async (_event, id) => {
   await stickersModule.upscale(id);
   const payload = getClientState();
   stickersModule.sendToSticker(id, payload);
   return payload;
 });
 
-ipcMain.handle('delete-sticker', (_event, id) => {
+handleTrusted('delete-sticker', (_event, id) => {
   stickersModule.remove(id);
   syncWindows();
   return getClientState();
 });
 
-ipcMain.handle('duplicate-sticker', (_event, id) => {
+handleTrusted('duplicate-sticker', (_event, id) => {
   stickersModule.duplicate(id);
   syncWindows();
   return getClientState();
 });
 
-ipcMain.handle('reorder-sticker', (_event, { id, dir }) => {
+handleTrusted('reorder-sticker', (_event, { id, dir }) => {
   stickersModule.reorder(id, dir);
   syncWindows();
   return getClientState();
 });
 
-ipcMain.handle('switch-sticker-group', (_event, groupIndex) => {
+handleTrusted('switch-sticker-group', (_event, groupIndex) => {
   stickersModule.switchGroup(groupIndex);
   syncWindows();
   return getClientState();
 });
 
-ipcMain.handle('rename-sticker-group', (_event, { groupIndex, name }) => {
+handleTrusted('rename-sticker-group', (_event, { groupIndex, name }) => {
   stickersModule.renameGroup(groupIndex, name);
   broadcastConfig();
   return getClientState();
 });
 
-ipcMain.handle('list-bomb-wallpapers', () => stickerBomb.listWallpapers());
+handleTrusted('list-bomb-wallpapers', () => stickerBomb.listWallpapers());
 
-ipcMain.handle('create-sticker-bomb', async (_event, options) => {
+handleTrusted('create-sticker-bomb', async (_event, options) => {
   trackFeature('studio.sticker_bomb_create', { config });
   return await stickerBomb.generateStickerBomb(options || {}, STICKERS_DIR);
 });
 
-ipcMain.handle('apply-bomb-wallpaper', async (_event, fileName) => {
+handleTrusted('apply-bomb-wallpaper', async (_event, fileName) => {
   trackFeature('studio.sticker_bomb_apply', { config });
   return await stickerBomb.applyWallpaperFile(fileName);
 });
 
-ipcMain.handle('open-bomb-folder', () => {
+handleTrusted('open-bomb-folder', () => {
   stickerBomb.listWallpapers();
   shell.openPath(stickerBomb.FAVORITES_DIR);
   return { ok: true };
 });
 
-ipcMain.handle('save-profile', (_event, name) => {
+handleTrusted('save-profile', (_event, name) => {
   const cleanName = String(name || '').trim() || `Profil ${(config.profiles || []).length + 1}`;
   const snap = {
     id: `prof-${Date.now()}`,
@@ -1165,7 +1219,7 @@ ipcMain.handle('save-profile', (_event, name) => {
   return getClientState();
 });
 
-ipcMain.handle('apply-profile', (_event, profileId) => {
+handleTrusted('apply-profile', (_event, profileId) => {
   trackFeature('studio.profile_apply', { config });
   const builtin = BUILTIN_PROFILES.find((p) => p.id === profileId);
   if (builtin) {
@@ -1192,51 +1246,51 @@ ipcMain.handle('apply-profile', (_event, profileId) => {
   return getClientState();
 });
 
-ipcMain.handle('delete-profile', (_event, profileId) => {
+handleTrusted('delete-profile', (_event, profileId) => {
   config.profiles = (config.profiles || []).filter((p) => p.id !== profileId);
   saveConfig(config);
   broadcastConfig();
   return getClientState();
 });
 
-ipcMain.handle('get-stocks', async (_event, { symbols, force } = {}) => {
+handleTrusted('get-stocks', async (_event, { symbols, force } = {}) => {
   if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return [];
   return getQuotes(symbols || config.stocks, Boolean(force));
 });
 
-ipcMain.handle('get-weather', async (_event, { city, force } = {}) => {
+handleTrusted('get-weather', async (_event, { city, force } = {}) => {
   if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getWeather(city || config.city, Boolean(force));
 });
 
-ipcMain.handle('get-system', () => {
+handleTrusted('get-system', () => {
   if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getSystemStats();
 });
 
-ipcMain.handle('get-agents', (_event, opts = {}) => {
+handleTrusted('get-agents', (_event, opts = {}) => {
   if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   const disp = config.display?.agents || {};
   return getAgentsSnapshot({ ...disp, ...(opts || {}) });
 });
 
-ipcMain.handle('open-agent-folder', (_event, agentId) => {
+handleTrusted('open-agent-folder', (_event, agentId) => {
   const target = resolveAgentFolder(agentId);
   if (!target) return false;
   shell.openPath(target);
   return true;
 });
 
-ipcMain.handle('get-recaps', () => {
+handleTrusted('get-recaps', () => {
   if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getRecapSnapshot(config.recapState);
 });
 
-ipcMain.handle('get-recap-doc', (_event, fileName = null) => {
+handleTrusted('get-recap-doc', (_event, fileName = null) => {
   return getRecapDocument(fileName, config.recapState);
 });
 
-ipcMain.handle('open-recap', async (_event, fileName = null) => {
+handleTrusted('open-recap', async (_event, fileName = null) => {
   const report = resolveRecapFile(fileName);
   if (!report) return { ok: false, snapshot: getRecapSnapshot(config.recapState) };
   config.recapState = markRecapOpened(config.recapState, report);
@@ -1247,7 +1301,7 @@ ipcMain.handle('open-recap', async (_event, fileName = null) => {
   return { ok: true, fileName: report.fileName, snapshot: getRecapSnapshot(config.recapState) };
 });
 
-ipcMain.handle('open-recap-external', async (_event, fileName = null) => {
+handleTrusted('open-recap-external', async (_event, fileName = null) => {
   const report = resolveRecapFile(fileName);
   if (!report) return false;
   trackFeature('recap.open_external_md', { config });
@@ -1255,14 +1309,14 @@ ipcMain.handle('open-recap-external', async (_event, fileName = null) => {
   return !errMsg;
 });
 
-ipcMain.handle('open-recaps-folder', () => {
+handleTrusted('open-recaps-folder', () => {
   const dir = getRecapsDir();
   fs.mkdirSync(dir, { recursive: true });
   shell.openPath(dir);
   return true;
 });
 
-ipcMain.handle('toggle-recap-read', (_event, { fileName = null, isRead } = {}) => {
+handleTrusted('toggle-recap-read', (_event, { fileName = null, isRead } = {}) => {
   const report = resolveRecapFile(fileName);
   if (!report) return { ok: false, snapshot: getRecapSnapshot(config.recapState) };
   const snapBefore = getRecapSnapshot(config.recapState);
@@ -1275,7 +1329,7 @@ ipcMain.handle('toggle-recap-read', (_event, { fileName = null, isRead } = {}) =
   return { ok: true, opened: nextRead, snapshot: getRecapSnapshot(config.recapState) };
 });
 
-ipcMain.handle('get-media', async (_event, { force } = {}) => {
+handleTrusted('get-media', async (_event, { force } = {}) => {
   if (isEffectiveGameMode()) return null;
   const info = await getMediaStatus(Boolean(force));
   if (info && Boolean(info.playing) !== mediaPlaying) {
@@ -1285,7 +1339,7 @@ ipcMain.handle('get-media', async (_event, { force } = {}) => {
   return info;
 });
 
-ipcMain.handle('control-media', async (_event, action) => {
+handleTrusted('control-media', async (_event, action) => {
   trackFeature('media.control', { config });
   const ok = await controlMedia(action);
   setTimeout(async () => {
@@ -1298,7 +1352,7 @@ ipcMain.handle('control-media', async (_event, action) => {
   return ok;
 });
 
-ipcMain.handle('hide-widget', (_event, name) => {
+handleTrusted('hide-widget', (_event, name) => {
   if (config.widgets[name]) {
     config.widgets[name].enabled = false;
     saveConfig(config);
@@ -1318,20 +1372,21 @@ const moduleTriggerPath = path.join(os.tmpdir(), 'adwaita-widgets-module.trigger
 
 function startExternalTriggerWatcher() {
   for (const p of [editTriggerPath, studioTriggerPath, moduleTriggerPath]) {
-    try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
+    try { if (isRegularFile(p)) fs.unlinkSync(p); } catch {}
   }
   setInterval(() => {
     try {
-      if (fs.existsSync(editTriggerPath)) {
+      if (isRegularFile(editTriggerPath)) {
         fs.unlinkSync(editTriggerPath);
         setEditMode(config.locked);
       }
-      if (fs.existsSync(studioTriggerPath)) {
-        const tab = fs.readFileSync(studioTriggerPath, 'utf8').trim() || 'style';
+      if (isRegularFile(studioTriggerPath)) {
+        const rawTab = fs.readFileSync(studioTriggerPath, 'utf8').trim().toLowerCase();
         fs.unlinkSync(studioTriggerPath);
+        const tab = ALLOWED_TRIGGER_TABS.has(rawTab) ? rawTab : 'style';
         openStudioWindow(tab);
       }
-      if (fs.existsSync(moduleTriggerPath)) {
+      if (isRegularFile(moduleTriggerPath)) {
         const raw = fs.readFileSync(moduleTriggerPath, 'utf8').trim().toLowerCase();
         fs.unlinkSync(moduleTriggerPath);
         const [modName, flag] = raw.split(':');
@@ -1344,7 +1399,13 @@ function startExternalTriggerWatcher() {
   }, 350);
 }
 
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-attach-webview', (e) => e.preventDefault());
+});
+
 app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+
   if (process.platform === 'darwin' && app.dock) {
     app.dock.hide();
   }

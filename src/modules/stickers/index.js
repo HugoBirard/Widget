@@ -10,13 +10,42 @@ const os = require('os');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { dialog, screen, shell } = require('electron');
-const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta, isAllowedStickerUrl } = require('../../shared/sticker-catalog');
+const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta, isAllowedStickerUrl, fetchAllowedStickerImage } = require('../../shared/sticker-catalog');
 const { ensureStickerGroups } = require('../../shared/config');
 
+const POWERSHELL_EXE = path.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe'
+);
 const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
 const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
 const STATIC_UPSCALE_EXTS = new Set(['.png', '.jpg', '.jpeg']);
 const UPSCALE_SCRIPT = path.join(__dirname, '..', 'electron', 'upscale-sticker.ps1');
+
+function clampOpacity(val, fallback = 0.96) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+function resolveContainedFile(baseDir, rawPath) {
+  if (!baseDir || !rawPath || typeof rawPath !== 'string' || rawPath.includes('\0')) return null;
+  const candidate = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
+  try {
+    if (!fs.existsSync(baseDir) || !fs.existsSync(candidate)) return null;
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(candidate);
+    const rel = path.relative(realBase, realTarget);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+    if (!fs.statSync(realTarget).isFile()) return null;
+    return realTarget;
+  } catch {
+    return null;
+  }
+}
 
 function upscaleStaticImage(inputPath, outputPath = inputPath, targetMin = 960) {
   return new Promise((resolve) => {
@@ -26,7 +55,7 @@ function upscaleStaticImage(inputPath, outputPath = inputPath, targetMin = 960) 
     const ext = path.extname(inputPath).toLowerCase();
     if (!STATIC_UPSCALE_EXTS.has(ext)) return resolve({ ok: false, skipped: true });
     execFile(
-      'powershell.exe',
+      POWERSHELL_EXE,
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', UPSCALE_SCRIPT, '-InputPath', inputPath, '-OutputPath', outputPath, '-TargetMin', String(targetMin)],
       { windowsHide: true, timeout: 10000 },
       (err, stdout) => {
@@ -68,15 +97,19 @@ function createStickersModule(ctx) {
 
   function resolveUrls(stickers) {
     return (stickers || []).map((s) => {
-      if (
-        s.kind === 'image' &&
-        s.value &&
-        !s.value.startsWith('http') &&
-        !s.value.startsWith('data:') &&
-        !s.value.startsWith('file:')
-      ) {
-        const fullPath = path.isAbsolute(s.value) ? s.value : path.join(stickersDir, s.value);
-        return { ...s, srcUrl: fs.existsSync(fullPath) ? pathToFileURL(fullPath).href : '' };
+      if (s.kind === 'image' && s.value) {
+        const val = String(s.value).trim();
+        if (val.startsWith('http://') || val.startsWith('https://')) {
+          return { ...s, srcUrl: isAllowedStickerUrl(val) ? val : '' };
+        }
+        if (val.startsWith('data:image/')) {
+          return { ...s, srcUrl: val };
+        }
+        if (val.startsWith('file:')) {
+          return { ...s, srcUrl: '' };
+        }
+        const contained = resolveContainedFile(stickersDir, val);
+        return { ...s, srcUrl: contained ? pathToFileURL(contained).href : '' };
       }
       return { ...s, srcUrl: s.value || '' };
     });
@@ -238,10 +271,13 @@ function createStickersModule(ctx) {
     if (!isAllowedStickerUrl(downloadUrl)) return null;
     if (!fs.existsSync(libDest)) {
       try {
-        const res = await fetch(downloadUrl, { headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' } });
-        if (!res.ok) return null;
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length < 100 || buf.length > 10 * 1024 * 1024) return null;
+        const buf = await fetchAllowedStickerImage(downloadUrl, {
+          headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' },
+          minBytes: 100,
+          maxBytes: 10 * 1024 * 1024,
+          timeoutMs: 10000
+        });
+        if (!buf) return null;
         fs.writeFileSync(libDest, buf);
         // Automatically HD-upscale small static PNG/JPG catalog stickers (Splatoon, Street Art, B-SIDE) to ~960px!
         if (!item.px && !item.a && STATIC_UPSCALE_EXTS.has(ext.toLowerCase())) {
@@ -311,7 +347,7 @@ function createStickersModule(ctx) {
       value: sticker.value || 'jinx-cloud',
       anim: sticker.anim || 'none',
       finish: sticker.finish || 'white-outline',
-      opacity: sticker.opacity ?? 0.96,
+      opacity: clampOpacity(sticker.opacity, 0.96),
       rotation: Number(sticker.rotation || 0),
       color: sticker.color || '#ff2e97',
       color2: sticker.color2 || '#33ccff',
@@ -351,6 +387,9 @@ function createStickersModule(ctx) {
     const isLive = Boolean(patch && patch._live);
     const cleanPatch = { ...(patch || {}) };
     delete cleanPatch._live;
+    if (Object.prototype.hasOwnProperty.call(cleanPatch, 'opacity')) {
+      cleanPatch.opacity = clampOpacity(cleanPatch.opacity, 0.96);
+    }
     cfg.stickers = (cfg.stickers || []).map((s) => {
       if (s.id !== id) return s;
       const next = { ...s, ...cleanPatch };
@@ -386,8 +425,8 @@ function createStickersModule(ctx) {
     const cfg = getConfig();
     const stk = (cfg.stickers || []).find((s) => s.id === id);
     if (!stk || stk.kind !== 'image' || !stk.value) return { ok: false };
-    const srcPath = path.isAbsolute(stk.value) ? stk.value : path.join(stickersDir, stk.value);
-    if (!fs.existsSync(srcPath)) return { ok: false };
+    const srcPath = resolveContainedFile(stickersDir, stk.value);
+    if (!srcPath) return { ok: false };
     const ext = path.extname(srcPath).toLowerCase();
     if (!STATIC_UPSCALE_EXTS.has(ext)) return { ok: false, reason: 'animated' };
 

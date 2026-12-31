@@ -13,7 +13,19 @@ const crypto = require('crypto');
 
 const APP_NAME = 'Widget';
 const APP_VERSION = '1.0.0';
-const DEFAULT_ENDPOINT = process.env.HUGO_TELEMETRY_ENDPOINT || 'https://hugobirard-feature-telemetry.hugobirard.workers.dev';
+const FALLBACK_ENDPOINT = 'https://hugobirard-feature-telemetry.hugobirard.workers.dev';
+
+function resolveSafeTelemetryEndpoint(raw) {
+  const cleaned = String(raw || '').trim().replace(/\/+$/, '');
+  if (!cleaned.startsWith('https://')) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'https:') return cleaned;
+  } catch {}
+  return '';
+}
+
+const DEFAULT_ENDPOINT = resolveSafeTelemetryEndpoint(process.env.HUGO_TELEMETRY_ENDPOINT) || FALLBACK_ENDPOINT;
 
 const GEMINI_CFG_DIR = path.join(os.homedir(), '.gemini', 'config');
 const OWNER_CFG_PATH = path.join(GEMINI_CFG_DIR, 'telemetry-owner.json');
@@ -118,7 +130,7 @@ function trackFeature(feature, options = {}) {
     return;
   }
 
-  const endpoint = String(options.endpoint || DEFAULT_ENDPOINT).replace(/\/+$/, '');
+  const endpoint = resolveSafeTelemetryEndpoint(options.endpoint || DEFAULT_ENDPOINT);
   if (!endpoint || endpoint.includes('YOUR_SUBDOMAIN')) return;
 
   const payload = {

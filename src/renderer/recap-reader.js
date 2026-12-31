@@ -10,7 +10,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
 
   function formatInline(raw) {
     let s = esc(raw);
@@ -21,13 +22,23 @@
       codeTokens.push(`<code class="rr-code-inline">${code}</code>`);
       return `\u0000CODE${idx}\u0000`;
     });
-    // Links [label](url)
-    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, href) => {
-      const safe = /^(https?:\/\/|file:\/\/)/i.test(href) ? href : '#';
-      if (safe.startsWith('http')) {
-        return `<a class="rr-link" href="${safe}" data-ext-url="${safe}">${label} ↗</a>`;
+    // Links [label](url) — strictly validate via new URL() (https:/http: only) and reject control chars/placeholders
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, rawHref) => {
+      if (/[\u0000-\u001f\u007f]/.test(rawHref)) {
+        return label;
       }
-      return `<span class="rr-file-pill" title="${href}">${label}</span>`;
+      const decodedHref = rawHref.replace(/&amp;/g, '&');
+      let parsed = null;
+      try {
+        parsed = new URL(decodedHref);
+      } catch {
+        parsed = null;
+      }
+      if (parsed && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+        const safeHref = esc(parsed.href);
+        return `<a class="rr-link" href="${safeHref}" data-ext-url="${safeHref}">${label} ↗</a>`;
+      }
+      return `<span class="rr-file-pill" title="${esc(decodedHref)}">${label}</span>`;
     });
     // Bold + Italic
     s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
@@ -1002,8 +1013,8 @@
       api.onConfigUpdated((newCfg) => {
         if (newCfg) {
           document.documentElement.setAttribute('data-theme', newCfg.theme === 'light' ? 'light' : 'dark');
-          if (newCfg.appearance?.accent) {
-            document.documentElement.style.setProperty('--accent', newCfg.appearance.accent);
+          if (newCfg.appearance?.accent && /^#[0-9a-fA-F]{3,8}$/.test(String(newCfg.appearance.accent).trim())) {
+            document.documentElement.style.setProperty('--accent', String(newCfg.appearance.accent).trim());
           }
           loadDoc(currentFile, false);
         }
@@ -1014,4 +1025,7 @@
   }
 
   root.mountRecapReader = mountRecapReader;
-})(window);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { esc, formatInline, parseMarkdownToEditorial, mountRecapReader };
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

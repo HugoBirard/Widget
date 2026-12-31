@@ -175,6 +175,20 @@ function applyTransparentClasses(cfg) {
   });
 }
 
+function safeHexColor(val, fallback = '#33ccff') {
+  const s = String(val || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : fallback;
+}
+
+function safeHttpsUrl(val) {
+  try {
+    const parsed = new URL(String(val || '').trim());
+    return parsed.protocol === 'https:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
 function applyGlobalTheme(cfg) {
   const locked = cfg.locked !== false;
   const app = cfg.appearance || {};
@@ -184,9 +198,11 @@ function applyGlobalTheme(cfg) {
   html.setAttribute('data-shape', app.shape || 'rounded');
   html.setAttribute('data-font-scale', app.fontScale || 'normal');
   html.setAttribute('data-border', app.borderMode || 'normal');
-  if (app.accent) html.style.setProperty('--accent', app.accent);
-  if (typeof app.bgOpacity === 'number') {
-    html.style.setProperty('--bg-opacity', String(app.bgOpacity));
+  if (app.accent && /^#[0-9a-fA-F]{3,8}$/.test(String(app.accent).trim())) {
+    html.style.setProperty('--accent', String(app.accent).trim());
+  }
+  if (typeof app.bgOpacity === 'number' && Number.isFinite(app.bgOpacity)) {
+    html.style.setProperty('--bg-opacity', String(Math.max(0, Math.min(1, app.bgOpacity))));
   }
   document.body.classList.toggle('locked', locked);
   document.body.classList.toggle('editing', !locked);
@@ -203,7 +219,8 @@ function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatPrice(val, currencySymbol = '$') {
@@ -994,7 +1011,7 @@ function mountLauncherWidget(container) {
     }
     gridEl.innerHTML = items
       .map((sc) => {
-        const col = sc.color || '#33ccff';
+        const col = safeHexColor(sc.color, '#33ccff');
         const initials = escapeHtml((sc.label || '?').slice(0, 2).toUpperCase());
         return `
           <div class="launcher-tile" data-open-url="${escapeHtml(sc.url)}" title="${escapeHtml(sc.url)}" style="--sc-col:${escapeHtml(col)}">
@@ -1364,14 +1381,16 @@ function mountMediaWidget(container) {
     viewVinyl.classList.toggle('hidden', !isVinyl);
     viewPlayer.classList.toggle('hidden', isVinyl);
 
-    const hasArt = Boolean(info.artworkUrl);
-    if (info.artworkUrl !== lastArtUrl) {
-      lastArtUrl = info.artworkUrl || '';
+    const safeArtUrl = safeHttpsUrl(info.artworkUrl);
+    const hasArt = Boolean(safeArtUrl);
+    if (safeArtUrl !== lastArtUrl) {
+      lastArtUrl = safeArtUrl;
       if (hasArt) {
         imgEl.src = lastArtUrl;
         sleeveImg.src = lastArtUrl;
         vImgEl.src = lastArtUrl;
-        ambientEl.style.backgroundImage = `url("${lastArtUrl.replace(/"/g, '\\"')}")`;
+        const cssSafeUrl = lastArtUrl.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, '');
+        ambientEl.style.backgroundImage = `url("${cssSafeUrl}")`;
       } else {
         imgEl.removeAttribute('src');
         sleeveImg.removeAttribute('src');
@@ -1553,7 +1572,7 @@ function mountCountdownWidget(container) {
     listEl.innerHTML = items
       .map((c) => {
         const d = formatDiff(c.date);
-        const col = c.color || '#33ccff';
+        const col = safeHexColor(c.color, '#33ccff');
         return `
           <div class="cd-row ${d.urgent ? 'urgent' : ''} ${d.past ? 'past' : ''}">
             <span class="cd-dot" style="background:${escapeHtml(col)}"></span>
@@ -2154,7 +2173,9 @@ function mountSingleSticker(container, stickerId) {
     const existingStage = container.querySelector('.sticker-stage');
 
     if (existingStage && sig === lastVisualSig) {
-      existingStage.style.opacity = String(stk.opacity ?? 0.96);
+      const rawOp = Number(stk.opacity ?? 0.96);
+      const safeOp = Number.isFinite(rawOp) ? Math.max(0, Math.min(1, rawOp)) : 0.96;
+      existingStage.style.opacity = String(safeOp);
       existingStage.style.transform = `rotate(${rot}deg)${stk.flipX ? ' scaleX(-1)' : ''}${stk.flipY ? ' scaleY(-1)' : ''}`;
       const badge = container.querySelector('[data-role="stk-rot-hud"]');
       if (badge) badge.textContent = `${rot > 0 ? '+' : ''}${rot}°`;

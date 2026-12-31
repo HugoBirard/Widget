@@ -37,17 +37,70 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none';"
 };
 
-function isLocalOriginAllowed(req) {
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function getBoundPort(server, req) {
+  const addr = server && typeof server.address === 'function' ? server.address() : null;
+  if (addr && typeof addr === 'object' && addr.port) return addr.port;
+  return req.socket?.localPort || PORT;
+}
+
+function isHostAllowed(req, boundPort) {
   const host = String(req.headers.host || '').trim().toLowerCase();
-  if (host && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return false;
+  if (!host) return false;
+  const allowed = new Set([`127.0.0.1:${boundPort}`, `localhost:${boundPort}`]);
+  if (Number(boundPort) === 80) {
+    allowed.add('127.0.0.1');
+    allowed.add('localhost');
+  }
+  return allowed.has(host);
+}
+
+function isLocalOriginAllowed(req, boundPort) {
+  if (!isHostAllowed(req, boundPort)) return false;
 
   const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
   if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') return false;
 
   const origin = String(req.headers.origin || '').trim().toLowerCase();
-  if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return false;
+  if (origin) {
+    const allowedOrigins = new Set([`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`]);
+    if (Number(boundPort) === 80) {
+      allowedOrigins.add('http://127.0.0.1');
+      allowedOrigins.add('http://localhost');
+    }
+    if (!allowedOrigins.has(origin)) return false;
+  }
 
   return true;
+}
+
+function safeDecodeURIComponent(str) {
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    return null;
+  }
+}
+
+function clampOpacity(val, fallback = 0.96) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+function sanitizeStickerPatch(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of Object.keys(raw)) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    out[key] = raw[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(out, 'opacity')) {
+    out.opacity = clampOpacity(out.opacity, 0.96);
+  }
+  return out;
 }
 
 function sendJson(res, status, payload) {
@@ -61,19 +114,40 @@ function sendJson(res, status, payload) {
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
     req.on('data', (chunk) => {
-      data += chunk;
-      if (data.length > 2e6) reject(new Error('Body too large'));
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        settled = true;
+        req.pause();
+        const err = new Error('Payload too large');
+        err.statusCode = 413;
+        reject(err);
+        return;
+      }
+      chunks.push(buf);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
-        resolve(data ? JSON.parse(data) : {});
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
       } catch (err) {
+        err.statusCode = 400;
         reject(err);
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -103,13 +177,22 @@ function formatWebConfig() {
 }
 
 function createWebServer() {
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
-      const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+      const boundPort = getBoundPort(server, req);
 
-      // Block DNS rebinding & cross-site CSRF on all mutating endpoints
-      if (['POST', 'PATCH', 'DELETE', 'PUT'].includes(req.method) && !isLocalOriginAllowed(req)) {
-        return sendJson(res, 403, { error: 'Forbidden cross-origin request' });
+      // Strict Host validation on ALL HTTP methods including GET (blocks DNS rebinding)
+      if (!isHostAllowed(req, boundPort)) {
+        return sendJson(res, 403, { error: 'Forbidden host' });
+      }
+
+      const url = new URL(req.url, `http://127.0.0.1:${boundPort}`);
+
+      // Block cross-site / cross-origin requests on all /api/* routes (including GET) and mutating endpoints
+      if (url.pathname.startsWith('/api/') || ['POST', 'PATCH', 'DELETE', 'PUT'].includes(req.method)) {
+        if (!isLocalOriginAllowed(req, boundPort)) {
+          return sendJson(res, 403, { error: 'Forbidden cross-origin request' });
+        }
       }
 
       if (url.pathname === '/api/config' && req.method === 'GET') {
@@ -132,7 +215,7 @@ function createWebServer() {
           value: sticker.value || 'jinx-cloud',
           anim: sticker.anim || 'none',
           finish: sticker.finish || 'white-outline',
-          opacity: sticker.opacity ?? 0.96,
+          opacity: clampOpacity(sticker.opacity, 0.96),
           rotation: Number(sticker.rotation || 0),
           color: sticker.color || '#ff2e97',
           color2: sticker.color2 || '#33ccff',
@@ -230,7 +313,8 @@ function createWebServer() {
       if (url.pathname.startsWith('/api/stickers/')) {
         const rest = url.pathname.slice('/api/stickers/'.length);
         const [rawId, action] = rest.split('/');
-        const id = decodeURIComponent(rawId);
+        const id = safeDecodeURIComponent(rawId);
+        if (id === null) return sendJson(res, 400, { error: 'Invalid URI encoding' });
 
         if (action === 'duplicate' && req.method === 'POST') {
           const src = (config.stickers || []).find((s) => s.id === id);
@@ -253,7 +337,7 @@ function createWebServer() {
           return sendJson(res, 200, formatWebConfig());
         }
         if (!action && req.method === 'PATCH') {
-          const patch = await readBody(req);
+          const patch = sanitizeStickerPatch(await readBody(req));
           config.stickers = (config.stickers || []).map((s) => (s.id === id ? { ...s, ...patch } : s));
           saveConfig(config);
           return sendJson(res, 200, formatWebConfig());
@@ -283,7 +367,8 @@ function createWebServer() {
       if (url.pathname.startsWith('/api/profiles/')) {
         const rest = url.pathname.slice('/api/profiles/'.length);
         const [rawId, action] = rest.split('/');
-        const id = decodeURIComponent(rawId);
+        const id = safeDecodeURIComponent(rawId);
+        if (id === null) return sendJson(res, 400, { error: 'Invalid URI encoding' });
         if (action === 'apply' && req.method === 'POST') {
           const builtin = BUILTIN_PROFILES.find((p) => p.id === id);
           if (builtin) {
@@ -313,27 +398,37 @@ function createWebServer() {
       }
 
       if (url.pathname.startsWith('/stickers/')) {
-        const name = path.basename(decodeURIComponent(url.pathname.slice('/stickers/'.length)));
+        const decoded = safeDecodeURIComponent(url.pathname.slice('/stickers/'.length));
+        if (decoded === null) return sendJson(res, 400, { error: 'Invalid URI encoding' });
+        const name = path.basename(decoded);
         const full = path.resolve(STICKERS_DIR, name);
-        if (isInsideDir(STICKERS_DIR, full) && fs.existsSync(full)) {
+        if (isInsideDir(STICKERS_DIR, full) && fs.existsSync(full) && fs.statSync(full).isFile()) {
           const ext = path.extname(full).toLowerCase();
-          res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            'Content-Security-Policy': "default-src 'none'; sandbox; style-src 'unsafe-inline';",
+            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream'
+          });
           return fs.createReadStream(full).pipe(res);
         }
-        res.writeHead(404);
+        res.writeHead(404, SECURITY_HEADERS);
         return res.end('Not Found');
       }
 
       if (url.pathname === '/shared/widget-registry.js') {
         const regPath = path.join(SHARED_DIR, 'widget-registry.js');
-        res.writeHead(200, { 'Content-Type': MIME_TYPES['.js'] });
+        if (!fs.existsSync(regPath) || !fs.statSync(regPath).isFile()) {
+          res.writeHead(404, SECURITY_HEADERS);
+          return res.end('Not Found');
+        }
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME_TYPES['.js'] });
         return fs.createReadStream(regPath).pipe(res);
       }
 
       if (url.pathname === '/api/stocks') {
         const symbolsParam = url.searchParams.get('symbols');
         const force = url.searchParams.get('force') === '1';
-        const symbols = symbolsParam ? symbolsParam.split(',').filter(Boolean) : config.stocks;
+        const symbols = (symbolsParam ? symbolsParam.split(',').filter(Boolean) : (config.stocks || [])).slice(0, 30);
         const quotes = await getQuotes(symbols, force);
         return sendJson(res, 200, quotes);
       }
@@ -397,10 +492,12 @@ function createWebServer() {
         return sendJson(res, 200, { ok: await controlMedia(action) });
       }
 
-      const filePath = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
+      const decodedPath = safeDecodeURIComponent(url.pathname);
+      if (decodedPath === null) return sendJson(res, 400, { error: 'Invalid URI encoding' });
+      const filePath = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
       const resolved = path.resolve(RENDERER_DIR, filePath);
-      if (!isInsideDir(RENDERER_DIR, resolved) || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
-        res.writeHead(404);
+      if (!isInsideDir(RENDERER_DIR, resolved) || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+        res.writeHead(404, SECURITY_HEADERS);
         return res.end('Not Found');
       }
 
@@ -408,9 +505,25 @@ function createWebServer() {
       res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
       fs.createReadStream(resolved).pipe(res);
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      if (err && err.statusCode === 413) {
+        res.writeHead(413, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          Connection: 'close'
+        });
+        res.end(JSON.stringify({ error: 'Payload too large' }), () => {
+          try { req.destroy(); } catch {}
+        });
+        return;
+      }
+      if (err && err.statusCode === 400) {
+        return sendJson(res, 400, { error: 'Invalid request' });
+      }
+      sendJson(res, 500, { error: 'Internal server error' });
     }
   });
+  return server;
 }
 
 if (require.main === module) {
