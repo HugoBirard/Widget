@@ -9,6 +9,9 @@ const stickerBomb = require('../shared/sticker-bomb');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
+const { getAgentsSnapshot, resolveAgentFolder } = require('../shared/agents');
+const { getRecapsDir, getRecapSnapshot, getRecapDocument, resolveRecapFile, markRecapOpened, setRecapReadState } = require('../shared/recaps');
+const { trackFeature } = require('../shared/telemetry');
 const { getMediaStatus, controlMedia } = require('../shared/media');
 const { WIDGET_META, createWidgetsModule } = require('../modules/widgets');
 const { createStickersModule } = require('../modules/stickers');
@@ -21,7 +24,11 @@ if (!gotLock) {
 } else {
   app.on('second-instance', (_event, argv) => {
     const flag = (argv || []).find((a) => String(a).startsWith('--open-studio'));
-    if (flag) {
+    const recapFlag = (argv || []).find((a) => String(a).startsWith('--open-recap'));
+    if (recapFlag) {
+      const file = recapFlag.includes('=') ? recapFlag.split('=')[1] : '';
+      openRecapReaderWindow(file || null);
+    } else if (flag) {
       const tab = flag.includes('=') ? flag.split('=')[1] : 'stickers';
       openStudioWindow(tab || 'stickers');
     } else if (studioWin && !studioWin.isDestroyed()) {
@@ -42,6 +49,7 @@ let pinHelper = null;
 let pinHelperReady = false;
 let pinReadyResolvers = [];
 let studioWin = null;
+let recapWin = null;
 let isRefreshingSurface = false;
 let surfaceRefreshTimer = null;
 let surfaceRefreshFollowup = null;
@@ -215,9 +223,18 @@ function scheduleSurfaceRefresh() {
   surfaceRefreshFollowup = setTimeout(() => refreshTransparentSurfaces(), 90);
 }
 
+function getAppIconPath() {
+  const assetsDir = path.join(__dirname, '..', 'renderer', 'assets');
+  if (process.platform === 'win32') {
+    const icoPath = path.join(assetsDir, 'icon.ico');
+    if (fs.existsSync(icoPath)) return icoPath;
+  }
+  return path.join(assetsDir, 'icon.png');
+}
+
 function createTrayIcon() {
-  const pngPath = path.join(__dirname, '..', 'renderer', 'assets', 'icon.png');
-  const img = nativeImage.createFromPath(pngPath);
+  const iconPath = getAppIconPath();
+  const img = nativeImage.createFromPath(iconPath);
   return img.resize({ width: 16, height: 16 });
 }
 
@@ -511,7 +528,7 @@ function openStudioWindow(tab = 'stickers') {
     title: 'Hypr Studio — Visuel · Widgets · Stickers',
     backgroundColor: '#0c0d14',
     autoHideMenuBar: true,
-    icon: path.join(__dirname, '..', 'renderer', 'assets', 'icon.png'),
+    icon: getAppIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -533,6 +550,68 @@ function openStudioWindow(tab = 'stickers') {
 }
 
 // =============================================================================
+// WEEKLY RECAP EDITORIAL READER WINDOW
+// =============================================================================
+function bringRecapToFront() {
+  if (!recapWin || recapWin.isDestroyed()) return;
+  if (recapWin.isMinimized()) recapWin.restore();
+  recapWin.setAlwaysOnTop(true, 'screen-saver');
+  recapWin.show();
+  recapWin.moveTop();
+  recapWin.focus();
+  setTimeout(() => {
+    if (recapWin && !recapWin.isDestroyed()) {
+      recapWin.setAlwaysOnTop(false);
+    }
+  }, 220);
+}
+
+function openRecapReaderWindow(fileName = null) {
+  const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
+  const query = { recap: '1' };
+  if (fileName) query.file = String(fileName);
+
+  if (recapWin && !recapWin.isDestroyed()) {
+    recapWin.loadFile(htmlPath, { query });
+    bringRecapToFront();
+    return;
+  }
+
+  const display = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1160, display.width - 48);
+  const height = Math.min(820, display.height - 48);
+  recapWin = new BrowserWindow({
+    x: Math.round(display.x + (display.width - width) / 2),
+    y: Math.round(display.y + (display.height - height) / 2),
+    width,
+    height,
+    minWidth: 800,
+    minHeight: 540,
+    show: false,
+    title: 'Rapport Hebdomadaire — Antigravity',
+    backgroundColor: '#0b0e14',
+    autoHideMenuBar: true,
+    icon: getAppIconPath(),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  recapWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  recapWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  recapWin.loadFile(htmlPath, { query });
+  recapWin.once('ready-to-show', () => bringRecapToFront());
+  recapWin.on('blur', () => scheduleSurfaceRefresh());
+  recapWin.on('closed', () => {
+    recapWin = null;
+    scheduleSurfaceRefresh();
+  });
+}
+
+// =============================================================================
 // ORCHESTRATION (SYNC · Z-ORDER · MODULE TOGGLES · TRAY)
 // =============================================================================
 function broadcastConfig() {
@@ -541,6 +620,9 @@ function broadcastConfig() {
   stickersModule.broadcast(payload);
   if (studioWin && !studioWin.isDestroyed()) {
     studioWin.webContents.send('config-updated', payload);
+  }
+  if (recapWin && !recapWin.isDestroyed()) {
+    recapWin.webContents.send('config-updated', payload);
   }
 }
 
@@ -804,6 +886,7 @@ ipcMain.handle('update-config', (_event, patch) => {
 });
 
 ipcMain.handle('toggle-module', (_event, { name, enabled } = {}) => {
+  trackFeature(`module.toggle.${String(name || 'unknown')}`, { config });
   return toggleModule(name, enabled);
 });
 
@@ -817,11 +900,13 @@ ipcMain.handle('open-external', (_event, targetUrl) => {
 });
 
 ipcMain.handle('toggle-edit-mode', () => {
+  trackFeature('mode.edit_toggle', { config });
   setEditMode(config.locked);
   return getClientState();
 });
 
 ipcMain.handle('toggle-peek-mode', () => {
+  trackFeature('mode.peek_toggle', { config });
   togglePeekMode();
   return getClientState();
 });
@@ -961,6 +1046,7 @@ ipcMain.handle('set-input-focus', (event, enabled) => {
 });
 
 ipcMain.handle('open-studio', (_event, tab = 'style') => {
+  trackFeature('studio.open', { config });
   openStudioWindow(tab);
   return true;
 });
@@ -978,6 +1064,7 @@ ipcMain.handle('add-library-sticker', (_event, fileName) => {
 ipcMain.handle('query-sticker-catalog', async (_event, params) => stickersModule.queryCatalog(params || {}));
 
 ipcMain.handle('add-catalog-sticker', async (_event, itemId) => {
+  trackFeature('studio.sticker_add', { config });
   await stickersModule.importFromCatalog(itemId);
   syncWindows();
   return getClientState();
@@ -986,6 +1073,7 @@ ipcMain.handle('add-catalog-sticker', async (_event, itemId) => {
 ipcMain.handle('open-sticker-folder', () => stickersModule.openLibraryFolder());
 
 ipcMain.handle('add-sticker', (_event, sticker) => {
+  trackFeature('studio.sticker_add', { config });
   stickersModule.add(sticker);
   syncWindows();
   return getClientState();
@@ -1046,10 +1134,12 @@ ipcMain.handle('rename-sticker-group', (_event, { groupIndex, name }) => {
 ipcMain.handle('list-bomb-wallpapers', () => stickerBomb.listWallpapers());
 
 ipcMain.handle('create-sticker-bomb', async (_event, options) => {
+  trackFeature('studio.sticker_bomb_create', { config });
   return await stickerBomb.generateStickerBomb(options || {}, STICKERS_DIR);
 });
 
 ipcMain.handle('apply-bomb-wallpaper', async (_event, fileName) => {
+  trackFeature('studio.sticker_bomb_apply', { config });
   return await stickerBomb.applyWallpaperFile(fileName);
 });
 
@@ -1076,6 +1166,7 @@ ipcMain.handle('save-profile', (_event, name) => {
 });
 
 ipcMain.handle('apply-profile', (_event, profileId) => {
+  trackFeature('studio.profile_apply', { config });
   const builtin = BUILTIN_PROFILES.find((p) => p.id === profileId);
   if (builtin) {
     config.appearance = { ...config.appearance, ...builtin.appearance };
@@ -1123,6 +1214,67 @@ ipcMain.handle('get-system', () => {
   return getSystemStats();
 });
 
+ipcMain.handle('get-agents', (_event, opts = {}) => {
+  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
+  const disp = config.display?.agents || {};
+  return getAgentsSnapshot({ ...disp, ...(opts || {}) });
+});
+
+ipcMain.handle('open-agent-folder', (_event, agentId) => {
+  const target = resolveAgentFolder(agentId);
+  if (!target) return false;
+  shell.openPath(target);
+  return true;
+});
+
+ipcMain.handle('get-recaps', () => {
+  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
+  return getRecapSnapshot(config.recapState);
+});
+
+ipcMain.handle('get-recap-doc', (_event, fileName = null) => {
+  return getRecapDocument(fileName, config.recapState);
+});
+
+ipcMain.handle('open-recap', async (_event, fileName = null) => {
+  const report = resolveRecapFile(fileName);
+  if (!report) return { ok: false, snapshot: getRecapSnapshot(config.recapState) };
+  config.recapState = markRecapOpened(config.recapState, report);
+  saveConfig(config);
+  broadcastConfig();
+  trackFeature('recap.open_reader', { config });
+  openRecapReaderWindow(report.fileName);
+  return { ok: true, fileName: report.fileName, snapshot: getRecapSnapshot(config.recapState) };
+});
+
+ipcMain.handle('open-recap-external', async (_event, fileName = null) => {
+  const report = resolveRecapFile(fileName);
+  if (!report) return false;
+  trackFeature('recap.open_external_md', { config });
+  const errMsg = await shell.openPath(report.fullPath);
+  return !errMsg;
+});
+
+ipcMain.handle('open-recaps-folder', () => {
+  const dir = getRecapsDir();
+  fs.mkdirSync(dir, { recursive: true });
+  shell.openPath(dir);
+  return true;
+});
+
+ipcMain.handle('toggle-recap-read', (_event, { fileName = null, isRead } = {}) => {
+  const report = resolveRecapFile(fileName);
+  if (!report) return { ok: false, snapshot: getRecapSnapshot(config.recapState) };
+  const snapBefore = getRecapSnapshot(config.recapState);
+  const current = (snapBefore.reports || []).find((r) => r.fileName === report.fileName);
+  const nextRead = typeof isRead === 'boolean' ? isRead : !(current && current.opened);
+  config.recapState = setRecapReadState(config.recapState, report, nextRead);
+  saveConfig(config);
+  broadcastConfig();
+  trackFeature('recap.toggle_read', { config });
+  return { ok: true, opened: nextRead, snapshot: getRecapSnapshot(config.recapState) };
+});
+
 ipcMain.handle('get-media', async (_event, { force } = {}) => {
   if (isEffectiveGameMode()) return null;
   const info = await getMediaStatus(Boolean(force));
@@ -1134,6 +1286,7 @@ ipcMain.handle('get-media', async (_event, { force } = {}) => {
 });
 
 ipcMain.handle('control-media', async (_event, action) => {
+  trackFeature('media.control', { config });
   const ok = await controlMedia(action);
   setTimeout(async () => {
     const info = await getMediaStatus(true);
@@ -1225,8 +1378,16 @@ app.whenReady().then(() => {
   waitForPinHelper().then(() => {
     setTimeout(() => {
       syncWindows();
+      trackFeature('app.launch', { config });
+      for (const [wid, wcfg] of Object.entries(config.widgets || {})) {
+        if (wcfg && wcfg.enabled) trackFeature(`widget.active.${wid}`, { config });
+      }
       const openFlag = process.argv.find((a) => String(a).startsWith('--open-studio'));
-      if (openFlag) {
+      const openRecapFlag = process.argv.find((a) => String(a).startsWith('--open-recap'));
+      if (openRecapFlag) {
+        const file = openRecapFlag.includes('=') ? openRecapFlag.split('=')[1] : '';
+        openRecapReaderWindow(file || null);
+      } else if (openFlag) {
         const tab = openFlag.includes('=') ? openFlag.split('=')[1] : 'stickers';
         openStudioWindow(tab || 'stickers');
       }

@@ -8,6 +8,8 @@ const { WIDGET_META, BUILTIN_PROFILES } = require('../shared/widget-registry');
 const { getQuotes } = require('../shared/finance');
 const { getWeather } = require('../shared/weather');
 const { getSystemStats } = require('../shared/system');
+const { getAgentsSnapshot } = require('../shared/agents');
+const { getRecapSnapshot, getRecapDocument, resolveRecapFile, markRecapOpened, setRecapReadState } = require('../shared/recaps');
 const { getMediaStatus, controlMedia } = require('../shared/media');
 const { getCatalogMeta, resolveCatalogItemAsync, queryCatalogAsync, isAllowedStickerUrl } = require('../shared/sticker-catalog');
 
@@ -345,6 +347,44 @@ function createWebServer() {
 
       if (url.pathname === '/api/system') {
         return sendJson(res, 200, getSystemStats());
+      }
+
+      if (url.pathname === '/api/agents' && req.method === 'GET') {
+        const disp = config.display?.agents || {};
+        const filterMode = url.searchParams.get('filterMode') || disp.filterMode;
+        const sortBy = url.searchParams.get('sortBy') || disp.sortBy;
+        const maxAgents = Number(url.searchParams.get('maxAgents') || disp.maxAgents || 10);
+        return sendJson(res, 200, getAgentsSnapshot({ ...disp, filterMode, sortBy, maxAgents }));
+      }
+
+      if (url.pathname === '/api/recaps' && req.method === 'GET') {
+        return sendJson(res, 200, getRecapSnapshot(config.recapState));
+      }
+
+      if (url.pathname === '/api/recaps/doc' && req.method === 'GET') {
+        const file = url.searchParams.get('file') || null;
+        return sendJson(res, 200, getRecapDocument(file, config.recapState));
+      }
+
+      if (url.pathname === '/api/recaps/open' && req.method === 'POST') {
+        const { fileName } = await readBody(req);
+        const report = resolveRecapFile(fileName || null);
+        if (!report) return sendJson(res, 404, { ok: false, snapshot: getRecapSnapshot(config.recapState) });
+        config.recapState = markRecapOpened(config.recapState, report);
+        saveConfig(config);
+        return sendJson(res, 200, { ok: true, fileName: report.fileName, snapshot: getRecapSnapshot(config.recapState) });
+      }
+
+      if (url.pathname === '/api/recaps/toggle-read' && req.method === 'POST') {
+        const { fileName, isRead } = await readBody(req);
+        const report = resolveRecapFile(fileName || null);
+        if (!report) return sendJson(res, 404, { ok: false, snapshot: getRecapSnapshot(config.recapState) });
+        const snapBefore = getRecapSnapshot(config.recapState);
+        const current = (snapBefore.reports || []).find((r) => r.fileName === report.fileName);
+        const nextRead = typeof isRead === 'boolean' ? isRead : !(current && current.opened);
+        config.recapState = setRecapReadState(config.recapState, report, nextRead);
+        saveConfig(config);
+        return sendJson(res, 200, { ok: true, opened: nextRead, snapshot: getRecapSnapshot(config.recapState) });
       }
 
       if (url.pathname === '/api/media' && req.method === 'GET') {

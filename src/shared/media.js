@@ -4,9 +4,9 @@ const { execFile } = require('child_process');
 
 let cachedMedia = {
   title: 'Aucune lecture',
-  artist: 'Lance Spotify ou un média',
+  artist: 'Lance Spotify',
   album: '',
-  source: '',
+  source: 'Spotify',
   playing: false,
   position: 0,
   duration: 0,
@@ -110,8 +110,8 @@ async function resolveArtwork(artist, title, album, nativeUrl = '') {
 }
 
 async function queryWindowsMedia() {
-  // Primary: Native Windows GSMTC (exact title, artist, album, playing state, timeline position/duration, app id)
-  // Fallback: Fast Spotify / browser window title check if no GSMTC session is active.
+  // Primary: Native Windows GSMTC filtered EXCLUSIVELY to Spotify (ignores Firefox/YouTube/Chrome/Edge/etc.)
+  // Fallback: Fast Spotify.exe window title check if no Spotify GSMTC session is active.
   const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -127,7 +127,7 @@ try {
   }
   [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
   $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-  $sess = if ($mgr) { $mgr.GetCurrentSession() } else { $null }
+  $sess = if ($mgr) { $mgr.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1 } else { $null }
   if ($sess) {
     $props = Await ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
     $pb = $sess.GetPlaybackInfo()
@@ -136,7 +136,7 @@ try {
       $res.title = [string]$props.Title
       $res.artist = [string]$props.Artist
       $res.album = [string]$props.AlbumTitle
-      $res.source = [string]$sess.SourceAppUserModelId
+      $res.source = 'Spotify'
       $res.playing = ($pb -and $pb.PlaybackStatus.ToString() -eq 'Playing')
       if ($tl) {
         $posSec = [math]::Max(0, [int][math]::Floor($tl.Position.TotalSeconds))
@@ -168,16 +168,6 @@ if (-not $res.title) {
     }
   }
 }
-if (-not $res.title) {
-  $br = Get-Process -Name 'firefox','chrome','msedge','brave' | Where-Object { $_.MainWindowTitle -match 'YouTube|Spotify|SoundCloud|Deezer|Twitch' } | Select-Object -First 1
-  if ($br) {
-    $raw = $br.MainWindowTitle -replace ' — Mozilla Firefox$| - Google Chrome$| - Microsoft Edge$| - Brave$', ''
-    $res.title = $raw.Trim()
-    $res.artist = $br.Name
-    $res.source = 'Navigateur'
-    $res.playing = $true
-  }
-}
 $res | ConvertTo-Json -Compress
 `;
   const out = await runCmd('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psScript], 3500);
@@ -192,22 +182,22 @@ $res | ConvertTo-Json -Compress
 }
 
 async function queryLinuxMedia() {
-  const status = await runCmd('playerctl', ['status'], 1500);
+  const status = await runCmd('playerctl', ['--player=spotify', 'status'], 1500);
   if (!status) return null;
   const meta = await runCmd(
     'playerctl',
-    ['metadata', '--format', '{{title}}|||{{artist}}|||{{album}}|||{{playerName}}|||{{mpris:artUrl}}|||{{mpris:length}}'],
+    ['--player=spotify', 'metadata', '--format', '{{title}}|||{{artist}}|||{{album}}|||{{playerName}}|||{{mpris:artUrl}}|||{{mpris:length}}'],
     1500
   );
-  const [title = '', artist = '', album = '', source = '', artUrl = '', lenMicro = '0'] = meta.split('|||');
-  const posRaw = await runCmd('playerctl', ['position'], 1000);
+  const [title = '', artist = '', album = '', source = 'Spotify', artUrl = '', lenMicro = '0'] = meta.split('|||');
+  const posRaw = await runCmd('playerctl', ['--player=spotify', 'position'], 1000);
   const duration = Math.max(0, Math.floor(Number(lenMicro || 0) / 1e6));
   const position = Math.max(0, Math.floor(Number(posRaw || 0)));
   return {
-    title: title || (status === 'Paused' ? 'En pause' : 'Lecture en cours'),
-    artist: artist || source || 'Média',
+    title: title || (status === 'Paused' ? 'Spotify en pause' : 'Lecture en cours'),
+    artist: artist || 'Spotify',
     album,
-    source: friendlySourceName(source) || 'MPRIS',
+    source: friendlySourceName(source) || 'Spotify',
     playing: status.toLowerCase() === 'playing',
     position: duration > 0 ? Math.min(position, duration) : position,
     duration,
@@ -267,9 +257,9 @@ async function getMediaStatus(force = false) {
   } else {
     cachedMedia = {
       title: 'Aucune lecture',
-      artist: 'Lance Spotify, YouTube ou un lecteur',
+      artist: 'Lance Spotify',
       album: '',
-      source: '',
+      source: 'Spotify',
       playing: false,
       position: 0,
       duration: 0,
@@ -285,10 +275,35 @@ async function controlMedia(action) {
   if (!['play-pause', 'next', 'prev', 'vol-up', 'vol-down', 'mute'].includes(act)) return false;
 
   if (process.platform === 'win32') {
+    if (['play-pause', 'next', 'prev'].includes(act)) {
+      const methodMap = {
+        'play-pause': 'TryTogglePlayPauseAsync',
+        next: 'TrySkipNextAsync',
+        prev: 'TrySkipPreviousAsync'
+      };
+      const ps = `
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+function Await($WinRtTask, $ResultType) {
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(1500) | Out-Null
+  return $netTask.Result
+}
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$sess = if ($mgr) { $mgr.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1 } else { $null }
+if ($sess) {
+  Await ($sess.${methodMap[act]}()) ([bool]) | Out-Null
+}
+`;
+      await runCmd('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps], 3000);
+      cachedMedia.updatedAt = 0;
+      return true;
+    }
+
     const vkMap = {
-      'play-pause': '0xB3',
-      next: '0xB0',
-      prev: '0xB1',
       'vol-up': '0xAF',
       'vol-down': '0xAE',
       mute: '0xAD'
@@ -307,11 +322,11 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; pu
   if (process.platform === 'linux') {
     const map = { 'play-pause': 'play-pause', next: 'next', prev: 'previous' };
     if (map[act]) {
-      await runCmd('playerctl', [map[act]], 1500);
+      await runCmd('playerctl', ['--player=spotify', map[act]], 1500);
     } else if (act === 'vol-up') {
-      await runCmd('playerctl', ['volume', '0.08+'], 1500);
+      await runCmd('playerctl', ['--player=spotify', 'volume', '0.08+'], 1500);
     } else if (act === 'vol-down') {
-      await runCmd('playerctl', ['volume', '0.08-'], 1500);
+      await runCmd('playerctl', ['--player=spotify', 'volume', '0.08-'], 1500);
     }
     cachedMedia.updatedAt = 0;
     return true;

@@ -11,6 +11,9 @@ process.env.ADWAITA_WIDGETS_CONFIG_DIR = tmpCfgDir;
 const { WIDGET_REGISTRY, WIDGET_META, DEFAULT_WIDGETS, BUILTIN_PROFILES } = require('../src/shared/widget-registry');
 const { DEFAULT_CONFIG, loadConfig, saveConfig, applyConfigPatch } = require('../src/shared/config');
 const { getSystemStats } = require('../src/shared/system');
+const { getAgentsSnapshot } = require('../src/shared/agents');
+const { getRecapSnapshot, getRecapDocument, resolveRecapFile, markRecapOpened, setRecapReadState } = require('../src/shared/recaps');
+const { recordLocalOwnerEvent } = require('../src/shared/telemetry');
 const { getWeather } = require('../src/shared/weather');
 const { getQuotes } = require('../src/shared/finance');
 const { getMediaStatus } = require('../src/shared/media');
@@ -24,8 +27,8 @@ test.after(() => {
   } catch {}
 });
 
-test('Widget Registry: single source of truth has 9 valid widgets & built-in profiles', () => {
-  assert.equal(WIDGET_REGISTRY.length, 9);
+test('Widget Registry: single source of truth has 11 valid widgets & built-in profiles', () => {
+  assert.equal(WIDGET_REGISTRY.length, 11);
   for (const w of WIDGET_REGISTRY) {
     assert.ok(w.id && w.title);
     assert.ok(w.minW >= 200 && w.minH >= 120);
@@ -77,6 +80,73 @@ test('System metrics: returns valid CPU, RAM, OS name, uptime', () => {
   assert.ok(s.memTotalGb > 0);
   assert.ok(s.memPercent >= 0 && s.memPercent <= 100);
   assert.ok(s.osName.length > 0);
+});
+
+test('Agents monitor: scans Antigravity transcripts cleanly', () => {
+  const snap = getAgentsSnapshot({ filterMode: 'all', maxAgents: 5 });
+  assert.ok(snap && typeof snap.timestamp === 'number');
+  assert.ok(snap.summary && typeof snap.summary.total === 'number');
+  assert.ok(Array.isArray(snap.agents));
+});
+
+test('Weekly Recaps: scans reports, tracks opened state, resets on new report & blocks traversal', () => {
+  const tmpRecaps = fs.mkdtempSync(path.join(os.tmpdir(), 'adwaita-recaps-test-'));
+  try {
+    const r1Path = path.join(tmpRecaps, '2026-12-22.md');
+    const r2Path = path.join(tmpRecaps, '2026-12-29.md');
+    fs.writeFileSync(r1Path, '# Rapport ancien\n## 1. Vue\nAncien contenu assez long pour extrait.\n', 'utf8');
+    fs.writeFileSync(
+      r2Path,
+      '# Récapitulatif Hebdomadaire — 29 déc.\n> **Période couverte** : 22 déc. -> 29 déc.\n## 1. Vue d\'ensemble\nSemaine riche avec quatre chantiers majeurs validés sur la machine.\n## 2. Projets\nDétails.\n',
+      'utf8'
+    );
+
+    const snapUnread = getRecapSnapshot({}, { recapsDir: tmpRecaps });
+    assert.equal(snapUnread.totalCount, 2);
+    assert.equal(snapUnread.latest.fileName, '2026-12-29.md');
+    assert.equal(snapUnread.latest.opened, false);
+    assert.equal(snapUnread.latest.sectionsCount, 2);
+    assert.ok(snapUnread.latest.period.includes('22 déc.'));
+    assert.ok(snapUnread.latest.excerpt.includes('Semaine riche'));
+
+    const stateOpened = markRecapOpened({}, snapUnread.latest);
+    const snapOpened = getRecapSnapshot(stateOpened, { recapsDir: tmpRecaps });
+    assert.equal(snapOpened.latest.opened, true);
+    assert.ok(snapOpened.latest.openedAt > 0);
+
+    // A brand-new weekly report automatically returns to unread!
+    const r3Path = path.join(tmpRecaps, '2027-01-03.md');
+    fs.writeFileSync(r3Path, '# Nouveau rapport\n## 1. Vue\nNouveau bilan hebdomadaire généré automatiquement.\n', 'utf8');
+    const snapNew = getRecapSnapshot(stateOpened, { recapsDir: tmpRecaps });
+    assert.equal(snapNew.latest.fileName, '2027-01-03.md');
+    assert.equal(snapNew.latest.opened, false);
+
+    // Toggle read -> unread
+    const toggledOff = setRecapReadState(stateOpened, snapUnread.latest, false);
+    const afterOff = getRecapSnapshot(toggledOff, { recapsDir: tmpRecaps });
+    assert.equal(afterOff.reports.find((r) => r.fileName === '2026-12-29.md').opened, false);
+
+    // Full document reader & path traversal blocked
+    const fullDoc = getRecapDocument('2026-12-29.md', stateOpened, { recapsDir: tmpRecaps });
+    assert.equal(fullDoc.ok, true);
+    assert.ok(fullDoc.markdown.includes('Semaine riche'));
+    assert.equal(fullDoc.report.opened, true);
+    assert.equal(resolveRecapFile('../package.json', { recapsDir: tmpRecaps }), null);
+    assert.ok(resolveRecapFile('2026-12-29.md', { recapsDir: tmpRecaps }));
+  } finally {
+    fs.rmSync(tmpRecaps, { recursive: true, force: true });
+  }
+});
+
+test('Telemetry: records exact local owner per-feature counts atomically', () => {
+  const tmpLedger = path.join(tmpCfgDir, 'telemetry-test-ledger.json');
+  assert.equal(recordLocalOwnerEvent('Widget', 'recap.open_reader', tmpLedger), true);
+  assert.equal(recordLocalOwnerEvent('Widget', 'recap.open_reader', tmpLedger), true);
+  assert.equal(recordLocalOwnerEvent('Widget', 'studio.sticker_bomb_create', tmpLedger), true);
+  const parsed = JSON.parse(fs.readFileSync(tmpLedger, 'utf8'));
+  assert.equal(parsed.apps.Widget['recap.open_reader'].total, 2);
+  assert.equal(parsed.apps.Widget['studio.sticker_bomb_create'].total, 1);
+  assert.equal(fs.existsSync(`${tmpLedger}.tmp`), false);
 });
 
 test('Weather API: fetches live 5-day forecast cleanly', async () => {
@@ -179,9 +249,21 @@ test('Web Server: full HTTP API parity & path-traversal protection', async () =>
     const afterDelProf = await delProfRes.json();
     assert.equal(afterDelProf.profiles.some((p) => p.id === savedProf.id), false);
 
-    // Media & System endpoints
+    // Media, System, Agents & Recaps endpoints
     const sysRes = await fetch(`${baseUrl}/api/system`);
     assert.equal(sysRes.status, 200);
+    const agRes = await fetch(`${baseUrl}/api/agents`);
+    assert.equal(agRes.status, 200);
+    const agJson = await agRes.json();
+    assert.ok(Array.isArray(agJson.agents));
+    const rcRes = await fetch(`${baseUrl}/api/recaps`);
+    assert.equal(rcRes.status, 200);
+    const rcJson = await rcRes.json();
+    assert.ok(rcJson && Array.isArray(rcJson.reports));
+    const rcDocRes = await fetch(`${baseUrl}/api/recaps/doc`);
+    assert.equal(rcDocRes.status, 200);
+    const rcDocJson = await rcDocRes.json();
+    assert.equal(typeof rcDocJson.markdown, 'string');
     const medRes = await fetch(`${baseUrl}/api/media`);
     assert.equal(medRes.status, 200);
 

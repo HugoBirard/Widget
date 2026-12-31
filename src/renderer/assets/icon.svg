@@ -1,6 +1,144 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect x="4" y="4" width="56" height="56" rx="16" fill="#3584e4"/>
-  <rect x="14" y="14" width="16" height="16" rx="5" fill="#ffffff"/>
-  <rect x="34" y="14" width="16" height="16" rx="5" fill="#ffffff" opacity="0.82"/>
-  <rect x="14" y="34" width="36" height="16" rx="5" fill="#ffffff" opacity="0.92"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <!-- Deep obsidian-indigo dark glass base -->
+    <linearGradient id="bgGrad" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b2036"/>
+      <stop offset="50%" stop-color="#101220"/>
+      <stop offset="100%" stop-color="#080910"/>
+    </linearGradient>
+
+    <!-- Signature Hyprland luminous rim gradient -->
+    <linearGradient id="rimGrad" x1="40" y1="40" x2="472" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#33ccff"/>
+      <stop offset="35%" stop-color="#89b4fa"/>
+      <stop offset="68%" stop-color="#cba6f7"/>
+      <stop offset="100%" stop-color="#00ff99"/>
+    </linearGradient>
+
+    <!-- Soft top-down glass sheen -->
+    <linearGradient id="glassSheen" x1="256" y1="28" x2="256" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.025"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Subtle internal ambient glow matching the 3 tile colors -->
+    <radialGradient id="cyanAura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(140 200) rotate(35) scale(240)">
+      <stop offset="0%" stop-color="#33ccff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#33ccff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lavAura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(370 150) rotate(135) scale(200)">
+      <stop offset="0%" stop-color="#cba6f7" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#cba6f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mintAura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(375 375) rotate(-135) scale(215)">
+      <stop offset="0%" stop-color="#00ff99" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#00ff99" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Left H pillar: electric cyan to deep azure -->
+    <linearGradient id="leftBarGrad" x1="114" y1="112" x2="198" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ef3ff"/>
+      <stop offset="46%" stop-color="#33ccff"/>
+      <stop offset="100%" stop-color="#2c70f4"/>
+    </linearGradient>
+
+    <!-- Center H bridge: luminous frosted pearl-sky -->
+    <linearGradient id="bridgeGrad" x1="214" y1="220" x2="298" y2="292" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d6f4ff"/>
+      <stop offset="50%" stop-color="#f3f8ff"/>
+      <stop offset="100%" stop-color="#e3d2ff"/>
+    </linearGradient>
+
+    <!-- Top-right tile: luminous Studio lavender -->
+    <linearGradient id="topRightGrad" x1="314" y1="112" x2="398" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e7ceff"/>
+      <stop offset="50%" stop-color="#c396f7"/>
+      <stop offset="100%" stop-color="#8758f2"/>
+    </linearGradient>
+
+    <!-- Bottom-right tile: electric Hypr emerald-mint -->
+    <linearGradient id="botRightGrad" x1="314" y1="264" x2="398" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6dffca"/>
+      <stop offset="50%" stop-color="#00ef94"/>
+      <stop offset="100%" stop-color="#00b377"/>
+    </linearGradient>
+
+    <!-- Top specular highlight overlay for dimensional tiles -->
+    <linearGradient id="tileTopLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="40%" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Crisp drop shadow for squircle -->
+    <filter id="outerShadow" x="0" y="0" width="512" height="512" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#03040a" flood-opacity="0.52"/>
+    </filter>
+
+    <!-- Elevation shadow for the H bento blocks -->
+    <filter id="markShadow" x="74" y="74" width="364" height="364" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#02040b" flood-opacity="0.60"/>
+    </filter>
+
+    <clipPath id="squircleClip">
+      <rect x="28" y="28" width="456" height="456" rx="110"/>
+    </clipPath>
+  </defs>
+
+  <!-- Squircle container -->
+  <g filter="url(#outerShadow)">
+    <rect x="28" y="28" width="456" height="456" rx="110" fill="url(#bgGrad)"/>
+  </g>
+
+  <!-- Interior lighting & precision grid -->
+  <g clip-path="url(#squircleClip)">
+    <rect x="28" y="28" width="456" height="456" fill="url(#cyanAura)"/>
+    <rect x="28" y="28" width="456" height="456" fill="url(#lavAura)"/>
+    <rect x="28" y="28" width="456" height="456" fill="url(#mintAura)"/>
+
+    <!-- Subtle precision studio grid -->
+    <g stroke="#ffffff" stroke-opacity="0.04" stroke-width="1.5">
+      <line x1="142" y1="28" x2="142" y2="484"/>
+      <line x1="256" y1="28" x2="256" y2="484"/>
+      <line x1="370" y1="28" x2="370" y2="484"/>
+      <line x1="28" y1="142" x2="484" y2="142"/>
+      <line x1="28" y1="256" x2="484" y2="256"/>
+      <line x1="28" y1="370" x2="484" y2="370"/>
+    </g>
+
+    <!-- Soft top glass dome reflection -->
+    <path d="M 28 138 C 28 77 77 28 138 28 L 374 28 C 435 28 484 77 484 138 L 484 172 C 410 206 332 222 256 222 C 180 222 102 206 28 172 Z" fill="url(#glassSheen)"/>
+  </g>
+
+  <!-- Sleek Hyprland gradient frame border -->
+  <rect x="32" y="32" width="448" height="448" rx="106" stroke="url(#rimGrad)" stroke-width="8"/>
+  <rect x="38" y="38" width="436" height="436" rx="100" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.5"/>
+
+  <!-- Precision Modular "H" Bento Monogram (16px uniform gutters) -->
+  <g filter="url(#markShadow)">
+    <!-- Left pillar (Cyan -> Azure) -->
+    <rect x="114" y="112" width="84" height="288" rx="26" fill="url(#leftBarGrad)"/>
+    <rect x="114" y="112" width="84" height="288" rx="26" fill="url(#tileTopLight)"/>
+    <rect x="115.5" y="113.5" width="81" height="285" rx="24.5" stroke="#ffffff" stroke-opacity="0.38" stroke-width="2.5"/>
+
+    <!-- Center floating H crossbar (Pearl-Sky Glass) -->
+    <rect x="214" y="220" width="84" height="72" rx="22" fill="url(#bridgeGrad)"/>
+    <rect x="215.5" y="221.5" width="81" height="69" rx="20.5" stroke="#ffffff" stroke-opacity="0.72" stroke-width="2.5"/>
+
+    <!-- Top-right tile (Lavender — Studio & Stickers) -->
+    <rect x="314" y="112" width="84" height="136" rx="26" fill="url(#topRightGrad)"/>
+    <rect x="314" y="112" width="84" height="136" rx="26" fill="url(#tileTopLight)"/>
+    <rect x="315.5" y="113.5" width="81" height="133" rx="24.5" stroke="#ffffff" stroke-opacity="0.42" stroke-width="2.5"/>
+    <!-- Crisp 4-point Studio sparkle -->
+    <path d="M356 150 C358.8 170 365.5 177.2 385.5 180 C365.5 182.8 358.8 190 356 210 C353.2 190 346.5 182.8 326.5 180 C346.5 177.2 353.2 170 356 150 Z" fill="#ffffff"/>
+
+    <!-- Bottom-right tile (Emerald Mint — Hypr Widgets) -->
+    <rect x="314" y="264" width="84" height="136" rx="26" fill="url(#botRightGrad)"/>
+    <rect x="314" y="264" width="84" height="136" rx="26" fill="url(#tileTopLight)"/>
+    <rect x="315.5" y="265.5" width="81" height="133" rx="24.5" stroke="#ffffff" stroke-opacity="0.42" stroke-width="2.5"/>
+    <!-- Clean minimal widget bars -->
+    <rect x="334" y="317" width="44" height="12" rx="6" fill="#062118" fill-opacity="0.34"/>
+    <rect x="334" y="338" width="28" height="10" rx="5" fill="#062118" fill-opacity="0.22"/>
+  </g>
 </svg>

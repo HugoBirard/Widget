@@ -22,7 +22,9 @@
     { id: 'launcher',  title: 'Raccourcis Rapides',      minW: 230, minH: 150, enabled: false, x: 820,  y: 300, width: 332, height: 205 },
     { id: 'quote',     title: 'Objectif & Inspiration',  minW: 230, minH: 145, enabled: false, x: 820,  y: 516, width: 340, height: 190 },
     { id: 'media',     title: 'Musique / Spotify',       minW: 210, minH: 145, enabled: false, x: 370,  y: 266, width: 268, height: 300 },
-    { id: 'countdown', title: 'Deadlines & Compteur',    minW: 230, minH: 145, enabled: false, x: 370,  y: 486, width: 332, height: 190 }
+    { id: 'countdown', title: 'Deadlines & Compteur',    minW: 230, minH: 145, enabled: false, x: 370,  y: 486, width: 332, height: 190 },
+    { id: 'agents',    title: 'Agents IA Live',          minW: 250, minH: 180, enabled: true,  x: 1160, y: 44,  width: 356, height: 420 },
+    { id: 'recap',     title: 'Rapport de la Semaine',   minW: 230, minH: 145, enabled: true,  x: 1180, y: 64,  width: 340, height: 204 }
   ];
 
   const WIDGET_META = {};

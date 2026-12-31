@@ -115,7 +115,35 @@ const DEFAULT_CONFIG = {
       showControls: true,     // Contrôles Précédent / Play / Suivant
       showSource: true,       // Badge Spotify / YouTube / etc.
       showAmbientBg: true     // Fond ambiant flouté aux couleurs de l'album
+    },
+    agents: {
+      showStatusBadge: true,  // Badge En cours / Attente / Erreur / Inactif
+      showFocus: true,        // Focus actuel & dernière action
+      showSteps: true,        // Checklist & barre de progression
+      showSubagents: true,    // Hiérarchie des sous-agents
+      showActivityLog: true,  // Journal d'activité dépliable au clic
+      showThinking: true,     // Résumés de réflexion dans le journal
+      showModel: true,        // Modèle IA utilisé
+      showTokens: true,       // Compteur de tokens
+      showTimer: true,        // Chronomètre / temps écoulé
+      compact: false,         // Cartes condensées
+      filterMode: 'active_recent', // 'running_only' | 'active_recent' | 'all'
+      recentHours: 24,
+      maxAgents: 10,
+      activityLogLimit: 6,
+      sortBy: 'status_recent',     // 'status_recent' | 'recent' | 'tokens'
+      refreshSec: 1                // 1 | 2 | 5
+    },
+    recap: {
+      openedEffect: 'calm',        // 'calm' (Halo émeraude) | 'stamp' (Tampon LU) | 'dim' (Discret estompé)
+      showExcerpt: true,           // Aperçu du résumé de la semaine
+      showOpenedTime: true,        // Heure/date de dernière lecture
+      showArchiveCount: true,      // Nombre de rapports archivés
+      compact: false               // Version condensée
     }
+  },
+  recapState: {
+    opened: {}
   },
   widgets: structuredClone(DEFAULT_WIDGETS),
   stickers: [

@@ -84,6 +84,38 @@ const api = window.widgetAPI || {
     return (await fetch(`/api/weather?${q}`)).json();
   },
   getSystem: async () => (await fetch('/api/system')).json(),
+  getAgents: async (opts = {}) => {
+    const q = new URLSearchParams();
+    if (opts.filterMode) q.set('filterMode', opts.filterMode);
+    if (opts.sortBy) q.set('sortBy', opts.sortBy);
+    if (opts.maxAgents) q.set('maxAgents', String(opts.maxAgents));
+    const qs = q.toString();
+    return (await fetch(`/api/agents${qs ? '?' + qs : ''}`)).json();
+  },
+  openAgentFolder: async () => false,
+  getRecaps: async () => (await fetch('/api/recaps')).json(),
+  getRecapDoc: async (fileName) => {
+    const q = fileName ? `?file=${encodeURIComponent(fileName)}` : '';
+    return (await fetch(`/api/recaps/doc${q}`)).json();
+  },
+  openRecap: async (fileName) => {
+    const res = await (await fetch('/api/recaps/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: fileName || null })
+    })).json();
+    const q = fileName ? `&file=${encodeURIComponent(fileName)}` : '';
+    window.open(`/?recap=1${q}`, '_blank', 'noopener');
+    return res;
+  },
+  openRecapExternal: async () => false,
+  openRecapsFolder: async () => false,
+  toggleRecapRead: async (fileName, isRead) =>
+    (await fetch('/api/recaps/toggle-read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: fileName || null, isRead })
+    })).json(),
   getMedia: async (force = false) => (await fetch(`/api/media${force ? '?force=1' : ''}`)).json(),
   controlMedia: async (action) =>
     (await fetch('/api/media/control', {
@@ -119,6 +151,8 @@ const params = new URLSearchParams(window.location.search);
 const singleWidget  = params.get('widget');
 const singleSticker = params.get('sticker');
 const isStudio      = params.get('studio') === '1';
+const isRecapReader = params.get('recap') === '1';
+const initialFile   = params.get('file') || null;
 const initialTab    = params.get('tab') || 'style';
 
 let state = null;
@@ -247,6 +281,7 @@ function getWeatherSvg(label = '', emoji = '') {
 const ICONS = {
   pin: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`,
   edit: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+  settings: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
   refresh: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
   plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
   close: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`
@@ -1577,6 +1612,522 @@ function mountCountdownWidget(container) {
   });
 }
 
+/* ================= ANTIGRAVITY AGENTS LIVE WIDGET ================= */
+function mountAgentsWidget(container) {
+  container.innerHTML = `
+    <div class="widget-frame">
+      <section class="widget-card agents-card" data-widget="agents">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title">
+            <span class="agent-beacon" data-role="beacon"></span>
+            <span>Agents IA Live</span>
+            <span class="agent-hdr-pills" data-role="hdr-pills"></span>
+          </div>
+          <div class="widget-actions">
+            <button class="icon-btn" data-action="open-settings" title="Paramètres Agents dans Hypr Studio">${ICONS.settings}</button>
+            <button class="icon-btn" data-action="refresh" title="Actualiser">${ICONS.refresh}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <div class="agents-filter-bar" data-role="filter-bar">
+          <button class="ag-fbtn" data-ag-filter="running_only">Actifs</button>
+          <button class="ag-fbtn" data-ag-filter="active_recent">Récents</button>
+          <button class="ag-fbtn" data-ag-filter="all">Tous</button>
+        </div>
+        <div class="widget-body agents-list" data-role="list">
+          <div class="empty-state">Analyse des agents en cours…</div>
+        </div>
+      </section>
+    </div>
+  `;
+
+  bindCommonEditActions(container);
+  const beaconEl = container.querySelector('[data-role="beacon"]');
+  const hdrPillsEl = container.querySelector('[data-role="hdr-pills"]');
+  const listEl = container.querySelector('[data-role="list"]');
+  const filterBtns = [...container.querySelectorAll('[data-ag-filter]')];
+  const expandedAgents = new Set();
+  const expandedSubs = new Set();
+  let lastSnap = null;
+  let pollTimer = null;
+  let currentIntervalMs = 1000;
+  let busy = false;
+
+  const STATUS_LABELS = {
+    running: 'En cours',
+    cancelling: 'Annulation',
+    waiting: 'En attente',
+    error: 'Erreur',
+    idle: 'Inactif'
+  };
+
+  const fmtTokens = (n) => {
+    const v = Number(n) || 0;
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M tok`;
+    if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k tok`;
+    return `${v} tok`;
+  };
+
+  const fmtAgo = (sec) => {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    if (s < 5) return "à l'instant";
+    if (s < 60) return `il y a ${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `il y a ${m}m`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `il y a ${h}h`;
+    return `il y a ${Math.floor(h / 24)}j`;
+  };
+
+  const fmtClock = (ts) => {
+    if (!ts) return '';
+    try {
+      return new Date(ts * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch {
+      return '';
+    }
+  };
+
+  const getOpts = () => ({
+    showStatusBadge: true,
+    showFocus: true,
+    showSteps: true,
+    showSubagents: true,
+    showActivityLog: true,
+    showThinking: true,
+    showModel: true,
+    showTokens: true,
+    showTimer: true,
+    compact: false,
+    filterMode: 'active_recent',
+    recentHours: 24,
+    maxAgents: 10,
+    activityLogLimit: 6,
+    sortBy: 'status_recent',
+    refreshSec: 1,
+    ...(state.display?.agents || {})
+  });
+
+  const syncFilterButtons = () => {
+    const opts = getOpts();
+    for (const btn of filterBtns) {
+      btn.classList.toggle('active', btn.dataset.agFilter === opts.filterMode);
+    }
+  };
+
+  const renderSnapshot = (snap) => {
+    if (!snap) return;
+    lastSnap = snap;
+    const opts = getOpts();
+    const sum = snap.summary || {};
+
+    beaconEl.className = 'agent-beacon' + (sum.running > 0 ? ' is-running' : sum.waiting > 0 ? ' is-waiting' : '');
+    const pills = [];
+    if (sum.running > 0) pills.push(`<span class="ag-pill running">${sum.running} actif${sum.running > 1 ? 's' : ''}</span>`);
+    if (sum.waiting > 0) pills.push(`<span class="ag-pill waiting">${sum.waiting} attente</span>`);
+    if (!pills.length) pills.push(`<span class="ag-pill idle">${sum.total || 0}</span>`);
+    hdrPillsEl.innerHTML = pills.join('');
+
+    const agents = snap.agents || [];
+    if (!agents.length) {
+      const msg = opts.filterMode === 'running_only'
+        ? 'Aucun agent actif pour le moment.'
+        : 'Aucun agent dans ce filtre.';
+      listEl.innerHTML = `<div class="empty-state">${escapeHtml(msg)}</div>`;
+      return;
+    }
+
+    const html = agents.map((a) => {
+      const isExp = expandedAgents.has(a.id);
+      const badge = opts.showStatusBadge
+        ? `<span class="ag-badge ${escapeHtml(a.status)}">${escapeHtml(STATUS_LABELS[a.status] || a.status)}</span>`
+        : '';
+
+      let focusHtml = '';
+      if (opts.showFocus) {
+        const primary = a.status === 'running' && a.focus ? a.focus : (a.currentAction || a.focus || 'En veille');
+        const extra = a.status === 'running' && a.focus && a.currentAction && a.currentAction !== a.focus ? ` · ${a.currentAction}` : '';
+        focusHtml = `<div class="ag-focus"><strong>${escapeHtml(primary)}</strong>${escapeHtml(extra)}</div>`;
+      }
+
+      let stepsHtml = '';
+      if (opts.showSteps && a.steps && a.steps.length) {
+        const pct = Math.round((a.stepsDone / Math.max(1, a.stepsTotal)) * 100);
+        const items = opts.compact
+          ? ''
+          : `<div class="ag-steps-list">${a.steps.map((st) => {
+              const mark = st.status === 'done' ? '✓' : st.status === 'in_progress' ? '●' : st.status === 'failed' ? '✕' : '○';
+              return `<div class="ag-step ${escapeHtml(st.status)}"><span>${mark}</span><span>${escapeHtml(st.title)}</span></div>`;
+            }).join('')}</div>`;
+        stepsHtml = `
+          <div class="ag-steps">
+            <div class="ag-steps-meta"><span>Étapes ${a.stepsDone}/${a.stepsTotal}</span><span>${pct}%</span></div>
+            <div class="ag-bar"><div class="ag-bar-fill" style="width:${pct}%"></div></div>
+            ${items}
+          </div>`;
+      }
+
+      const chips = [];
+      if (opts.showModel && a.model) chips.push(`<span class="ag-chip model">${escapeHtml(a.model)}</span>`);
+      if (opts.showTokens && a.tokens?.total > 0) chips.push(`<span class="ag-chip">${fmtTokens(a.tokens.total)}</span>`);
+      if (opts.showTimer) chips.push(`<span class="ag-chip">${fmtAgo(a.idleSeconds)}</span>`);
+      if (opts.showSubagents && a.subagents?.length) {
+        chips.push(`<span class="ag-chip">${a.subagents.length} sous-agent${a.subagents.length > 1 ? 's' : ''}</span>`);
+      }
+      if (opts.showActivityLog) {
+        chips.push(`<span class="ag-chip ag-chip-btn" data-ag-toggle="${escapeHtml(a.id)}">${isExp ? 'Masquer' : 'Journal'}</span>`);
+      }
+      const metaHtml = chips.length ? `<div class="ag-meta">${chips.join('')}</div>` : '';
+
+      let subsHtml = '';
+      if (opts.showSubagents && a.subagents?.length) {
+        const showAll = expandedSubs.has(a.id);
+        const activeSubs = a.subagents.filter((s) => s.status !== 'idle');
+        const idleSubs = a.subagents.filter((s) => s.status === 'idle');
+        const vis = showAll ? a.subagents : [...activeSubs, ...idleSubs.slice(0, 2)];
+        const hidden = a.subagents.length - vis.length;
+        const cards = vis.map((s) => `
+          <div class="ag-sub status-${escapeHtml(s.status)}">
+            <div class="ag-sub-top">
+              <span class="ag-dot ${escapeHtml(s.status)}"></span>
+              <span class="ag-sub-title" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>
+              ${s.subagentType ? `<span class="ag-sub-type">${escapeHtml(s.subagentType)}</span>` : ''}
+            </div>
+            ${opts.showFocus ? `<div class="ag-sub-act">${escapeHtml(s.focus || s.currentAction || 'En veille')}</div>` : ''}
+          </div>
+        `).join('');
+        const more = hidden > 0
+          ? `<button class="ag-more-btn" data-ag-subs="${escapeHtml(a.id)}">+ ${hidden} autre${hidden > 1 ? 's' : ''} sous-agent${hidden > 1 ? 's' : ''}</button>`
+          : (showAll && a.subagents.length > 2 ? `<button class="ag-more-btn" data-ag-subs="${escapeHtml(a.id)}">Réduire</button>` : '');
+        subsHtml = `<div class="ag-sub-list">${cards}${more}</div>`;
+      }
+
+      let logHtml = '';
+      if (opts.showActivityLog && isExp) {
+        const evs = (a.recentEvents || []).map((ev) => `
+          <div class="ag-ev kind-${escapeHtml(ev.kind)}">
+            <div class="ag-ev-top">
+              <span class="ag-ev-lbl">${escapeHtml(ev.label)}</span>
+              <span class="ag-ev-tm">${fmtClock(ev.ts)}</span>
+            </div>
+            ${ev.detail ? `<div class="ag-ev-det">${escapeHtml(ev.detail)}</div>` : ''}
+          </div>
+        `).join('');
+        logHtml = `
+          <div class="ag-log">
+            <div class="ag-log-head">
+              <span>Journal en direct</span>
+              ${api.mode === 'electron' ? `<button class="ag-more-btn" data-ag-folder="${escapeHtml(a.id)}">Dossier ↗</button>` : ''}
+            </div>
+            <div class="ag-log-list">${evs || '<div class="ag-ev-det">Aucune action.</div>'}</div>
+          </div>`;
+      }
+
+      return `
+        <article class="ag-card status-${escapeHtml(a.status)} ${opts.compact ? 'is-compact' : ''} ${isExp ? 'is-expanded' : ''}">
+          <div class="ag-card-top" data-ag-toggle="${escapeHtml(a.id)}">
+            <div class="ag-title-wrap">
+              <span class="ag-dot ${escapeHtml(a.status)}"></span>
+              <span class="ag-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</span>
+            </div>
+            ${badge}
+          </div>
+          ${focusHtml}
+          ${stepsHtml}
+          ${metaHtml}
+          ${subsHtml}
+          ${logHtml}
+        </article>`;
+    }).join('');
+
+    const prevScroll = listEl.scrollTop;
+    listEl.innerHTML = html;
+    listEl.scrollTop = prevScroll;
+  };
+
+  const poll = async () => {
+    if (busy || typeof api.getAgents !== 'function') return;
+    busy = true;
+    try {
+      const snap = await api.getAgents(getOpts());
+      if (snap) renderSnapshot(snap);
+    } catch {}
+    finally { busy = false; }
+  };
+
+  const schedulePolling = () => {
+    const ms = Math.max(500, Math.min(10000, Number(getOpts().refreshSec || 1) * 1000));
+    if (pollTimer && ms === currentIntervalMs) return;
+    if (pollTimer) clearInterval(pollTimer);
+    currentIntervalMs = ms;
+    pollTimer = setInterval(poll, ms);
+  };
+
+  syncFilterButtons();
+  poll();
+  schedulePolling();
+  liveUpdaters.push(() => {
+    syncFilterButtons();
+    schedulePolling();
+    poll();
+  });
+
+  container.addEventListener('click', async (e) => {
+    const fBtn = e.target.closest('[data-ag-filter]');
+    if (fBtn) {
+      state = await api.updateConfig({ display: { agents: { filterMode: fBtn.dataset.agFilter } } });
+      syncFilterButtons();
+      poll();
+      return;
+    }
+    const folderBtn = e.target.closest('[data-ag-folder]');
+    if (folderBtn && typeof api.openAgentFolder === 'function') {
+      e.stopPropagation();
+      api.openAgentFolder(folderBtn.dataset.agFolder);
+      return;
+    }
+    const subBtn = e.target.closest('[data-ag-subs]');
+    if (subBtn) {
+      e.stopPropagation();
+      const id = subBtn.dataset.agSubs;
+      if (expandedSubs.has(id)) expandedSubs.delete(id);
+      else expandedSubs.add(id);
+      if (lastSnap) renderSnapshot(lastSnap);
+      return;
+    }
+    const tog = e.target.closest('[data-ag-toggle]');
+    if (tog && getOpts().showActivityLog) {
+      const id = tog.dataset.agToggle;
+      if (expandedAgents.has(id)) expandedAgents.delete(id);
+      else expandedAgents.add(id);
+      if (lastSnap) renderSnapshot(lastSnap);
+      return;
+    }
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const act = btn.dataset.action;
+    if (act === 'refresh') poll();
+    else if (act === 'open-settings') api.openStudio('display:agents');
+    else if (act === 'close') api.hideWidget('agents');
+  });
+}
+
+/* ================= WEEKLY ANTIGRAVITY RECAP WIDGET ================= */
+function mountRecapWidget(container) {
+  container.innerHTML = `
+    <div class="widget-frame">
+      <section class="widget-card recap-card is-loading" data-widget="recap">
+        ${editBannerHtml()}
+        <div class="widget-header">
+          <div class="widget-title">
+            <span class="recap-beacon" data-role="beacon"></span>
+            <span>Rapport Hebdo</span>
+            <span class="recap-status-badge" data-role="badge">…</span>
+          </div>
+          <div class="widget-actions">
+            <button class="icon-btn" data-action="open-folder" title="Ouvrir le dossier Antigravity-Recaps">📁</button>
+            <button class="icon-btn" data-action="open-settings" title="Réglages dans Hypr Studio">${ICONS.settings}</button>
+            ${api.mode === 'electron' ? `<button class="icon-btn danger edit-only-btn" data-action="close" title="Masquer">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <div class="widget-body recap-body" data-role="body">
+          <div class="empty-state">Recherche du dernier rapport…</div>
+        </div>
+      </section>
+    </div>
+  `;
+
+  bindCommonEditActions(container);
+
+  const cardEl = container.querySelector('.recap-card');
+  const beaconEl = container.querySelector('[data-role="beacon"]');
+  const badgeEl = container.querySelector('[data-role="badge"]');
+  const bodyEl = container.querySelector('[data-role="body"]');
+
+  let lastSnap = null;
+  let busy = false;
+  let justOpenedTimer = null;
+
+  const esc = (s) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const getOpts = () => ({
+    openedEffect: 'calm',
+    showExcerpt: true,
+    showOpenedTime: true,
+    showArchiveCount: true,
+    compact: false,
+    ...(state.display?.recap || {})
+  });
+
+  const formatOpenedWhen = (ms) => {
+    if (!ms) return 'Déjà ouvert';
+    const d = new Date(ms);
+    const now = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    if (sameDay) return `Ouvert à ${hh}:${mm}`;
+    const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+    return `Ouvert le ${d.getDate()} ${months[d.getMonth()]}`;
+  };
+
+  const renderSnapshot = (snap) => {
+    lastSnap = snap;
+    const opts = getOpts();
+    const latest = snap?.latest || null;
+    const effect = ['calm', 'stamp', 'dim'].includes(opts.openedEffect) ? opts.openedEffect : 'calm';
+
+    cardEl.classList.remove('is-loading', 'is-unread', 'is-opened', 'is-empty', 'is-compact', 'effect-calm', 'effect-stamp', 'effect-dim');
+    cardEl.classList.add(`effect-${effect}`);
+    if (opts.compact) cardEl.classList.add('is-compact');
+
+    if (!latest) {
+      cardEl.classList.add('is-empty');
+      beaconEl.className = 'recap-beacon';
+      badgeEl.className = 'recap-status-badge is-empty';
+      badgeEl.textContent = 'En attente';
+      bodyEl.innerHTML = `
+        <div class="recap-empty-box">
+          <div class="recap-empty-title">Aucun rapport généré</div>
+          <div class="recap-empty-sub">Le prochain bilan automatique apparaîtra ici chaque dimanche à 09:00.</div>
+          <button class="recap-cta is-secondary" data-action="open-folder">Ouvrir le dossier ↗</button>
+        </div>
+      `;
+      return;
+    }
+
+    const isOpened = Boolean(latest.opened);
+    cardEl.classList.add(isOpened ? 'is-opened' : 'is-unread');
+    beaconEl.className = `recap-beacon ${isOpened ? 'is-opened' : 'is-unread'}`;
+    badgeEl.className = `recap-status-badge ${isOpened ? 'is-opened' : 'is-unread'}`;
+    badgeEl.textContent = isOpened ? '✓ Lu' : 'Nouveau';
+
+    const docIcon = isOpened
+      ? `<svg class="recap-doc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+           <polyline points="14 2 14 8 20 8"/>
+           <polyline points="9 15 11.2 17.2 15.5 12.8"/>
+         </svg>`
+      : `<svg class="recap-doc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+           <polyline points="14 2 14 8 20 8"/>
+           <line x1="8.5" y1="13" x2="15.5" y2="13"/>
+           <line x1="8.5" y1="17" x2="13" y2="17"/>
+         </svg>`;
+
+    const metaParts = [];
+    if (latest.sectionsCount) metaParts.push(`${latest.sectionsCount} sections`);
+    if (latest.sizeKb) metaParts.push(`${latest.sizeKb} Ko`);
+    if (opts.showArchiveCount && snap.totalCount > 1) {
+      metaParts.push(`${snap.totalCount} rapports`);
+    }
+
+    const subtitle = latest.period || `Semaine du ${latest.dateLabel}`;
+    const openedFoot = isOpened && opts.showOpenedTime
+      ? `<span class="recap-opened-meta"><span class="recap-check-ico">✓</span>${esc(formatOpenedWhen(latest.openedAt))}</span>`
+      : `<span class="recap-unread-hint">Prêt à consulter</span>`;
+
+    bodyEl.innerHTML = `
+      <div class="recap-hero ${isOpened ? 'is-opened' : 'is-unread'}" data-action="open-latest" role="button" tabindex="0" title="Cliquer pour ouvrir ${esc(latest.fileName)}">
+        ${isOpened && effect === 'stamp' ? `<div class="recap-stamp" aria-hidden="true">✓ LU</div>` : ''}
+        <div class="recap-hero-top">
+          <div class="recap-doc-emblem ${isOpened ? 'is-opened' : 'is-unread'}">
+            ${docIcon}
+          </div>
+          <div class="recap-meta-col">
+            <div class="recap-date-row">
+              <span class="recap-date-main">${esc(latest.dateLabel)}</span>
+              ${metaParts.length ? `<span class="recap-meta-chips">${esc(metaParts.join(' · '))}</span>` : ''}
+            </div>
+            <div class="recap-period" title="${esc(subtitle)}">${esc(subtitle)}</div>
+          </div>
+        </div>
+        ${opts.showExcerpt && !opts.compact && latest.excerpt ? `<div class="recap-excerpt">${esc(latest.excerpt)}</div>` : ''}
+        <div class="recap-footer">
+          ${openedFoot}
+          <span class="recap-cta ${isOpened ? 'is-opened' : 'is-unread'}">
+            ${isOpened ? 'Relire ↻' : 'Ouvrir ↗'}
+          </span>
+        </div>
+      </div>
+    `;
+  };
+
+  const poll = async () => {
+    if (busy || typeof api.getRecaps !== 'function') return;
+    busy = true;
+    try {
+      const snap = await api.getRecaps();
+      if (snap) renderSnapshot(snap);
+    } catch {}
+    finally { busy = false; }
+  };
+
+  const triggerOpen = async () => {
+    if (!lastSnap?.latest || typeof api.openRecap !== 'function') return;
+    const wasUnread = !lastSnap.latest.opened;
+    const res = await api.openRecap(lastSnap.latest.fileName);
+    if (res && res.snapshot) {
+      renderSnapshot(res.snapshot);
+      if (wasUnread && res.ok) {
+        cardEl.classList.remove('just-opened');
+        void cardEl.offsetWidth;
+        cardEl.classList.add('just-opened');
+        clearTimeout(justOpenedTimer);
+        justOpenedTimer = setTimeout(() => cardEl.classList.remove('just-opened'), 950);
+      }
+    }
+  };
+
+  poll();
+  setInterval(poll, 15000);
+  liveUpdaters.push(() => {
+    if (lastSnap) renderSnapshot(lastSnap);
+    poll();
+  });
+
+  container.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const act = btn.dataset.action;
+    if (act === 'open-latest') {
+      if (!state.locked) return;
+      await triggerOpen();
+    } else if (act === 'open-folder') {
+      e.stopPropagation();
+      if (typeof api.openRecapsFolder === 'function') api.openRecapsFolder();
+    } else if (act === 'toggle-read') {
+      e.stopPropagation();
+      if (lastSnap?.latest && typeof api.toggleRecapRead === 'function') {
+        const res = await api.toggleRecapRead(lastSnap.latest.fileName, !lastSnap.latest.opened);
+        if (res && res.snapshot) renderSnapshot(res.snapshot);
+      }
+    } else if (act === 'open-settings') {
+      e.stopPropagation();
+      api.openStudio('display:recap');
+    } else if (act === 'close') {
+      e.stopPropagation();
+      api.hideWidget('recap');
+    }
+  });
+
+  container.addEventListener('keydown', async (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-action="open-latest"]')) {
+      e.preventDefault();
+      if (state.locked) await triggerOpen();
+    }
+  });
+}
+
 /* ================= SINGLE DECORATIVE STICKER WINDOW ================= */
 function mountSingleSticker(container, stickerId) {
   document.body.classList.add('sticker-mode');
@@ -1698,6 +2249,11 @@ async function init() {
     return;
   }
 
+  if (isRecapReader && window.mountRecapReader) {
+    window.mountRecapReader(root, api, state, initialFile);
+    return;
+  }
+
   api.onConfigUpdated((newCfg) => {
     state = newCfg;
     applyGlobalTheme(state);
@@ -1718,7 +2274,9 @@ async function init() {
     launcher: mountLauncherWidget,
     quote: mountQuoteWidget,
     media: mountMediaWidget,
-    countdown: mountCountdownWidget
+    countdown: mountCountdownWidget,
+    agents: mountAgentsWidget,
+    recap: mountRecapWidget
   };
 
   if (singleWidget && mountMap[singleWidget]) {

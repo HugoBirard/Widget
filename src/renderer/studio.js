@@ -3,10 +3,12 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
   document.title = 'Hypr Studio — Visuel · Widgets · Stickers';
   let state = initialState;
   const openDirectCatalog = initialTab === 'catalog';
-  let activeTab = openDirectCatalog ? 'stickers' : (initialTab || 'style');
+  const [rawTab, rawSubWidget] = String(initialTab || 'style').split(':');
+  let activeTab = openDirectCatalog ? 'stickers' : (rawTab || 'style');
 
-  // Widgets tab Master-Detail state (prefer first enabled widget)
+  // Widgets tab Master-Detail state (prefer explicit sub-widget or first enabled widget)
   const firstEnabledWidget = () =>
+    (rawSubWidget && (window.WIDGET_REGISTRY || []).some((w) => w.id === rawSubWidget) ? rawSubWidget : null) ||
     (window.WIDGET_REGISTRY || []).find((w) => state.widgets?.[w.id]?.enabled)?.id ||
     window.WIDGET_REGISTRY?.[0]?.id ||
     'clock';
@@ -172,7 +174,9 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     launcher:  { icon: '⚡', desc: 'Raccourcis web & apps en 1 clic' },
     quote:     { icon: '✦', desc: 'Objectif du jour & citation inspirante' },
     media:     { icon: '◉', desc: 'Vinyle qui tourne, pochette, chrono & contrôles' },
-    countdown: { icon: '◰', desc: 'Comptes à rebours & échéances importantes' }
+    countdown: { icon: '◰', desc: 'Comptes à rebours & échéances importantes' },
+    agents:    { icon: '⚡', desc: 'Activité de tes agents IA en temps réel (focus, étapes, sous-agents)' },
+    recap:     { icon: '◈', desc: 'Accès en 1 clic au rapport hebdomadaire avec effet visuel si déjà ouvert' }
   };
 
   const SIZE_PRESETS = [
@@ -259,7 +263,7 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       <div class="studio-shell">
         <aside class="studio-sidebar">
           <div class="studio-brand">
-            <span class="brand-orb"></span>
+            <img class="studio-brand-icon" src="./assets/icon.svg" alt="Hypr Studio" draggable="false" />
             <div>
               <div class="studio-brand-title">Hypr Studio</div>
               <div class="studio-brand-sub">Visuel · Widgets · Stickers</div>
@@ -626,6 +630,99 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       bodyHtml = `<div class="widget-tip-bar">💡 Minuteur interactif directement sur le bureau : bascule entre <strong>Focus 25 min</strong> et <strong>Pause 5 min</strong> d'un clic.</div>`;
     } else if (id === 'countdown') {
       bodyHtml = `<div class="widget-tip-bar">💡 Clique sur <strong>+</strong> directement sur le widget pour ajouter tes dates importantes (examens, soutenances, vacances…).</div>`;
+    } else if (id === 'agents') {
+      const ag = disp.agents || {};
+      const fMode = ag.filterMode || 'active_recent';
+      const sBy = ag.sortBy || 'status_recent';
+      const rSec = Number(ag.refreshSec || 1);
+      const maxAg = Math.max(3, Math.min(30, Number(ag.maxAgents || 10)));
+      const logLim = Math.max(3, Math.min(20, Number(ag.activityLogLimit || 6)));
+      bodyHtml = `
+        <div class="two-col" style="margin-bottom:12px;">
+          <div>
+            <div class="studio-label">Agents affichés</div>
+            <div class="pill-row">
+              <button class="seg-btn ${fMode === 'running_only' ? 'selected' : ''}" data-agents-filter="running_only">Actifs</button>
+              <button class="seg-btn ${fMode === 'active_recent' ? 'selected' : ''}" data-agents-filter="active_recent">Récents</button>
+              <button class="seg-btn ${fMode === 'all' ? 'selected' : ''}" data-agents-filter="all">Tous</button>
+            </div>
+          </div>
+          <div>
+            <div class="studio-label">Tri des agents</div>
+            <div class="pill-row">
+              <button class="seg-btn ${sBy === 'status_recent' ? 'selected' : ''}" data-agents-sort="status_recent">Statut</button>
+              <button class="seg-btn ${sBy === 'recent' ? 'selected' : ''}" data-agents-sort="recent">Récent</button>
+              <button class="seg-btn ${sBy === 'tokens' ? 'selected' : ''}" data-agents-sort="tokens">Tokens</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col" style="margin-bottom:14px;">
+          <div>
+            <div class="studio-label">Rafraîchissement temps réel</div>
+            <div class="pill-row">
+              <button class="seg-btn ${rSec === 1 ? 'selected' : ''}" data-agents-refresh="1">1s (Live)</button>
+              <button class="seg-btn ${rSec === 2 ? 'selected' : ''}" data-agents-refresh="2">2s</button>
+              <button class="seg-btn ${rSec === 5 ? 'selected' : ''}" data-agents-refresh="5">5s (Éco)</button>
+            </div>
+          </div>
+          <div>
+            <div class="slider-head">
+              <span class="studio-label" style="margin:0;">Max agents affichés</span>
+              <span class="slider-val" id="agents-max-val">${maxAg}</span>
+            </div>
+            <input class="studio-range" type="range" min="3" max="30" step="1" value="${maxAg}" data-act="agents-max" />
+          </div>
+        </div>
+
+        <div class="toggle-grid">
+          ${chkRow('display.agents.showStatusBadge', 'Badge de statut en direct', ag.showStatusBadge !== false, 'En cours, En attente, Erreur, Inactif')}
+          ${chkRow('display.agents.showFocus',       'Focus & action actuelle', ag.showFocus !== false, 'Tâche en cours et dernier outil utilisé')}
+          ${chkRow('display.agents.showSteps',       'Étapes & barre de progression', ag.showSteps !== false, 'Checklist temps réel (update_steps)')}
+          ${chkRow('display.agents.showSubagents',   'Hiérarchie des sous-agents', ag.showSubagents !== false, 'Affiche les sous-agents sous leur parent')}
+          ${chkRow('display.agents.showActivityLog', 'Journal d\'activité dépliable', ag.showActivityLog !== false, 'Clique sur un agent pour voir ses actions')}
+          ${ag.showActivityLog !== false ? chkRow('display.agents.showThinking', 'Résumés de réflexion (Thinking)', ag.showThinking !== false, 'Inclure la pensée dans le journal') : ''}
+          ${chkRow('display.agents.showModel',       'Modèle IA utilisé', ag.showModel !== false)}
+          ${chkRow('display.agents.showTokens',      'Consommation de tokens', ag.showTokens !== false)}
+          ${chkRow('display.agents.showTimer',       'Chronomètre & temps écoulé', ag.showTimer !== false)}
+          ${chkRow('display.agents.compact',         'Mode compact', Boolean(ag.compact), 'Cartes condensées pour prendre moins de place')}
+        </div>
+
+        ${ag.showActivityLog !== false ? `
+          <div class="control-block" style="margin-top:12px;">
+            <div class="slider-head">
+              <span class="studio-label" style="margin:0;">Nombre d'actions dans le journal</span>
+              <span class="slider-val" id="agents-log-val">${logLim}</span>
+            </div>
+            <input class="studio-range" type="range" min="3" max="20" step="1" value="${logLim}" data-act="agents-log-limit" />
+          </div>` : ''}
+      `;
+    } else if (id === 'recap') {
+      const rc = disp.recap || {};
+      const eff = rc.openedEffect || 'calm';
+      bodyHtml = `
+        <div class="control-block" style="margin-bottom:14px;">
+          <div class="studio-label">Effet visuel quand le rapport est déjà ouvert</div>
+          <div class="pill-row">
+            <button class="seg-btn ${eff === 'calm' ? 'selected' : ''}" data-recap-effect="calm">✓ Sceau Émeraude</button>
+            <button class="seg-btn ${eff === 'stamp' ? 'selected' : ''}" data-recap-effect="stamp">Tampon « LU »</button>
+            <button class="seg-btn ${eff === 'dim' ? 'selected' : ''}" data-recap-effect="dim">Discret estompé</button>
+          </div>
+        </div>
+
+        <div class="toggle-grid">
+          ${chkRow('display.recap.showExcerpt',      'Aperçu du résumé hebdomadaire', rc.showExcerpt !== false, 'Affiche les premières lignes du bilan de la semaine')}
+          ${chkRow('display.recap.showOpenedTime',   'Heure / date de lecture', rc.showOpenedTime !== false, 'Indique quand tu as consulté le rapport')}
+          ${chkRow('display.recap.showArchiveCount', 'Compteur de rapports archivés', rc.showArchiveCount !== false)}
+          ${chkRow('display.recap.compact',          'Mode compact', Boolean(rc.compact), 'Masque l\'extrait pour un format carte rapide')}
+        </div>
+
+        <div class="pill-row" style="margin-top:14px;">
+          <button class="studio-btn secondary" data-recap-action="open-latest">Ouvrir le dernier rapport ↗</button>
+          <button class="studio-btn secondary" data-recap-action="mark-unread">↺ Remettre en « Non lu »</button>
+          <button class="studio-btn secondary" data-recap-action="open-folder">📁 Dossier Recaps</button>
+        </div>
+      `;
     }
 
     return `
@@ -1928,6 +2025,27 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
     const lCols = e.target.closest('[data-launcher-cols]');
     if (lCols) { state = await api.updateConfig({ display: { launcher: { cols: Number(lCols.dataset.launcherCols) } } }); render(); return; }
 
+    const agFilter = e.target.closest('[data-agents-filter]');
+    if (agFilter) { state = await api.updateConfig({ display: { agents: { filterMode: agFilter.dataset.agentsFilter } } }); render(); return; }
+
+    const agSort = e.target.closest('[data-agents-sort]');
+    if (agSort) { state = await api.updateConfig({ display: { agents: { sortBy: agSort.dataset.agentsSort } } }); render(); return; }
+
+    const agRef = e.target.closest('[data-agents-refresh]');
+    if (agRef) { state = await api.updateConfig({ display: { agents: { refreshSec: Number(agRef.dataset.agentsRefresh) } } }); render(); return; }
+
+    const rcEff = e.target.closest('[data-recap-effect]');
+    if (rcEff) { state = await api.updateConfig({ display: { recap: { openedEffect: rcEff.dataset.recapEffect } } }); render(); return; }
+
+    const rcAct = e.target.closest('[data-recap-action]');
+    if (rcAct) {
+      const act = rcAct.dataset.recapAction;
+      if (act === 'open-latest' && typeof api.openRecap === 'function') await api.openRecap(null);
+      else if (act === 'mark-unread' && typeof api.toggleRecapRead === 'function') await api.toggleRecapRead(null, false);
+      else if (act === 'open-folder' && typeof api.openRecapsFolder === 'function') api.openRecapsFolder();
+      return;
+    }
+
     const mLay = e.target.closest('[data-media-layout]');
     if (mLay) {
       const nextLayout = mLay.dataset.mediaLayout;
@@ -2831,6 +2949,18 @@ window.mountStudioApp = function (root, api, initialState, initialTab = 'style')
       const v = document.getElementById('val-bg-op');
       if (v) v.textContent = `${el.value}%`;
       state = await api.updateConfig({ appearance: { bgOpacity: Number(el.value) / 100 } });
+      return;
+    }
+    if (el.dataset.act === 'agents-max') {
+      const v = document.getElementById('agents-max-val');
+      if (v) v.textContent = String(el.value);
+      state = await api.updateConfig({ display: { agents: { maxAgents: Number(el.value) } } });
+      return;
+    }
+    if (el.dataset.act === 'agents-log-limit') {
+      const v = document.getElementById('agents-log-val');
+      if (v) v.textContent = String(el.value);
+      state = await api.updateConfig({ display: { agents: { activityLogLimit: Number(el.value) } } });
       return;
     }
     if (el.dataset.act === 'draft-rot') {
