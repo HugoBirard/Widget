@@ -38,7 +38,12 @@ const SECURITY_HEADERS = {
 };
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
+const ALLOWED_STICKER_KINDS = new Set(['builtin', 'image', 'text']);
+const ALLOWED_CROP_SHAPES = new Set(['free', 'rounded', 'circle', 'hex']);
+const ALLOWED_SHARPNESS = new Set(['auto', 'hd', 'pixel']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+const SAFE_AGENT_OPT_KEYS = ['filterMode', 'recentHours', 'maxAgents', 'activityLogLimit', 'sortBy', 'showSubagents', 'showThinking'];
 
 function getBoundPort(server, req) {
   const addr = server && typeof server.address === 'function' ? server.address() : null;
@@ -84,22 +89,129 @@ function safeDecodeURIComponent(str) {
   }
 }
 
-function clampOpacity(val, fallback = 0.96) {
+function clampNum(val, min, max, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
-  return Math.max(0, Math.min(1, n));
+  return Math.max(min, Math.min(max, n));
 }
 
-function sanitizeStickerPatch(raw) {
+function clampOpacity(val, fallback = 0.96) {
+  return clampNum(val, 0, 1, fallback);
+}
+
+function isValidWebImageStickerValue(rawVal) {
+  const val = String(rawVal || '').trim();
+  if (!val || val.includes('\0')) return false;
+  if (/^file:/i.test(val)) return false;
+  if (/^https?:\/\//i.test(val)) return isAllowedStickerUrl(val);
+  if (/^data:image\//i.test(val)) return true;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(val)) return false;
+  if (val.includes('..') || val.includes('/') || val.includes('\\')) return false;
+  const ext = path.extname(val).toLowerCase();
+  return IMAGE_EXTS.has(ext);
+}
+
+function resolveWebStickerSrcUrl(s) {
+  if (!s || s.kind !== 'image' || !s.value) return s?.value || '';
+  const val = String(s.value).trim();
+  if (/^https?:\/\//i.test(val)) {
+    return isAllowedStickerUrl(val) ? val : '';
+  }
+  if (/^data:image\//i.test(val)) {
+    return val;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(val)) {
+    return '';
+  }
+  if (val.includes('..') || val.includes('/') || val.includes('\\') || val.includes('\0')) {
+    return '';
+  }
+  const name = path.basename(val);
+  if (!IMAGE_EXTS.has(path.extname(name).toLowerCase())) return '';
+  return `/stickers/${encodeURIComponent(name)}`;
+}
+
+function sanitizeStickerPatch(raw, existing = null) {
   const out = {};
-  if (!raw || typeof raw !== 'object') return out;
-  for (const key of Object.keys(raw)) {
-    if (FORBIDDEN_KEYS.has(key)) continue;
-    out[key] = raw[key];
+  if (!raw || typeof raw !== 'object') return { ok: true, patch: out };
+  const has = (k) => Object.prototype.hasOwnProperty.call(raw, k);
+
+  if (has('name')) out.name = String(raw.name || 'Sticker').slice(0, 80);
+  if (has('kind')) {
+    const k = String(raw.kind);
+    if (!ALLOWED_STICKER_KINDS.has(k)) return { ok: false, error: 'Invalid sticker kind' };
+    out.kind = k;
   }
-  if (Object.prototype.hasOwnProperty.call(out, 'opacity')) {
-    out.opacity = clampOpacity(out.opacity, 0.96);
+  const nextKind = out.kind || existing?.kind || 'builtin';
+  if (has('value')) {
+    const val = String(raw.value ?? '');
+    if (nextKind === 'image' && !isValidWebImageStickerValue(val)) {
+      return { ok: false, error: 'Disallowed image sticker URL or path' };
+    }
+    out.value = val;
+  } else if (has('kind') && nextKind === 'image' && !isValidWebImageStickerValue(existing?.value)) {
+    return { ok: false, error: 'Disallowed image sticker URL or path' };
   }
+  if (has('anim')) out.anim = String(raw.anim || 'none').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'none';
+  if (has('finish')) out.finish = String(raw.finish || 'clean').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'clean';
+  if (has('opacity')) out.opacity = clampOpacity(raw.opacity, 0.96);
+  if (has('rotation')) out.rotation = clampNum(raw.rotation, -360, 360, 0);
+  if (has('color') && HEX_COLOR_RE.test(String(raw.color || '').trim())) out.color = String(raw.color).trim();
+  if (has('color2') && HEX_COLOR_RE.test(String(raw.color2 || '').trim())) out.color2 = String(raw.color2).trim();
+  if (has('glow')) out.glow = clampNum(raw.glow, 0, 100, 0);
+  if (has('speed')) out.speed = clampNum(raw.speed, 0.4, 2.5, 1);
+  if (has('flipX')) out.flipX = Boolean(raw.flipX);
+  if (has('flipY')) out.flipY = Boolean(raw.flipY);
+  if (has('pixelated')) out.pixelated = Boolean(raw.pixelated);
+  if (has('sharpness') && ALLOWED_SHARPNESS.has(raw.sharpness)) out.sharpness = raw.sharpness;
+  if (has('cropShape') && ALLOWED_CROP_SHAPES.has(raw.cropShape)) out.cropShape = raw.cropShape;
+  if (has('reactive')) out.reactive = Boolean(raw.reactive);
+  if (has('enabled')) out.enabled = Boolean(raw.enabled);
+  if (has('x')) out.x = Math.round(clampNum(raw.x, -10000, 10000, existing?.x ?? 100));
+  if (has('y')) out.y = Math.round(clampNum(raw.y, -10000, 10000, existing?.y ?? 100));
+  if (has('width')) out.width = Math.round(clampNum(raw.width, 60, 600, existing?.width ?? 140));
+  if (has('height')) out.height = Math.round(clampNum(raw.height, 60, 600, existing?.height ?? 140));
+  if (has('size')) {
+    const sz = Math.round(clampNum(raw.size, 60, 600, existing?.width ?? 140));
+    out.width = sz;
+    out.height = sz;
+  }
+  return { ok: true, patch: out };
+}
+
+function pickSafeAgentOptions(disp, overrides = {}) {
+  const out = {};
+  for (const key of SAFE_AGENT_OPT_KEYS) {
+    if (overrides[key] !== undefined && overrides[key] !== null) {
+      out[key] = overrides[key];
+    } else if (disp && Object.prototype.hasOwnProperty.call(disp, key) && disp[key] !== undefined) {
+      out[key] = disp[key];
+    }
+  }
+  return out;
+}
+
+function sanitizeRecapSnapshotForWeb(snap) {
+  if (!snap || typeof snap !== 'object') return snap;
+  const out = { ...snap };
+  delete out.dir;
+  if (out.latest && typeof out.latest === 'object') {
+    const latest = { ...out.latest };
+    delete latest.fullPath;
+    out.latest = latest;
+  }
+  return out;
+}
+
+function sanitizeRecapDocForWeb(doc) {
+  if (!doc || typeof doc !== 'object') return doc;
+  const out = { ...doc };
+  if (out.report && typeof out.report === 'object') {
+    const report = { ...out.report };
+    delete report.fullPath;
+    out.report = report;
+  }
+  if (out.snapshot) out.snapshot = sanitizeRecapSnapshotForWeb(out.snapshot);
   return out;
 }
 
@@ -114,6 +226,14 @@ function sendJson(res, status, payload) {
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
+    const contentType = String(req.headers['content-type'] || '').trim().toLowerCase();
+    if (!/^application\/json(?:\s*;|$)/.test(contentType)) {
+      const err = new Error('Content-Type must be application/json');
+      err.statusCode = 415;
+      reject(err);
+      return;
+    }
+
     const chunks = [];
     let totalBytes = 0;
     let settled = false;
@@ -152,8 +272,24 @@ function readBody(req) {
 }
 
 function isInsideDir(baseDir, targetPath) {
-  const rel = path.relative(baseDir, targetPath);
-  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+  const base = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
+  const target = process.platform === 'win32' ? targetPath.toLowerCase() : targetPath;
+  const rel = path.relative(base, target);
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function resolveContainedRealPath(baseDir, targetPath) {
+  try {
+    if (!isInsideDir(path.resolve(baseDir), path.resolve(targetPath))) return null;
+    const lst = fs.lstatSync(targetPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) return null;
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(targetPath);
+    if (!isInsideDir(realBase, realTarget)) return null;
+    return realTarget;
+  } catch {
+    return null;
+  }
 }
 
 let config = loadConfig();
@@ -169,9 +305,7 @@ function formatWebConfig() {
     stickerCatalogMeta: getCatalogMeta(),
     stickers: (config.stickers || []).map((s) => ({
       ...s,
-      srcUrl: s.kind === 'image' && s.value && !s.value.startsWith('http')
-        ? `/stickers/${encodeURIComponent(path.basename(s.value))}`
-        : s.value
+      srcUrl: resolveWebStickerSrcUrl(s)
     }))
   };
 }
@@ -188,8 +322,8 @@ function createWebServer() {
 
       const url = new URL(req.url, `http://127.0.0.1:${boundPort}`);
 
-      // Block cross-site / cross-origin requests on all /api/* routes (including GET) and mutating endpoints
-      if (url.pathname.startsWith('/api/') || ['POST', 'PATCH', 'DELETE', 'PUT'].includes(req.method)) {
+      // Block cross-site / cross-origin requests on all /api/* & /stickers/* routes and mutating endpoints
+      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/stickers/') || ['POST', 'PATCH', 'DELETE', 'PUT'].includes(req.method)) {
         if (!isLocalOriginAllowed(req, boundPort)) {
           return sendJson(res, 403, { error: 'Forbidden cross-origin request' });
         }
@@ -208,27 +342,37 @@ function createWebServer() {
 
       if (url.pathname === '/api/stickers' && req.method === 'POST') {
         const sticker = await readBody(req);
+        const kind = sticker?.kind === undefined ? 'builtin' : String(sticker.kind);
+        if (!ALLOWED_STICKER_KINDS.has(kind)) {
+          return sendJson(res, 400, { error: 'Invalid sticker kind' });
+        }
+        const value = sticker?.value === undefined ? (kind === 'builtin' ? 'jinx-cloud' : '') : String(sticker.value);
+        if (kind === 'image' && !isValidWebImageStickerValue(value)) {
+          return sendJson(res, 400, { error: 'Disallowed image sticker URL or path' });
+        }
+        const sz = Math.round(clampNum(sticker?.size ?? 140, 60, 600, 140));
         const created = {
           id: `stk-${Date.now()}`,
-          name: sticker.name || 'Sticker',
-          kind: sticker.kind || 'builtin',
-          value: sticker.value || 'jinx-cloud',
-          anim: sticker.anim || 'none',
-          finish: sticker.finish || 'white-outline',
-          opacity: clampOpacity(sticker.opacity, 0.96),
-          rotation: Number(sticker.rotation || 0),
-          color: sticker.color || '#ff2e97',
-          color2: sticker.color2 || '#33ccff',
-          glow: Number(sticker.glow ?? 0),
-          speed: Number(sticker.speed ?? 1),
-          flipX: Boolean(sticker.flipX),
-          cropShape: sticker.cropShape || 'free',
-          reactive: Boolean(sticker.reactive),
+          name: String(sticker?.name || 'Sticker').slice(0, 80),
+          kind,
+          value,
+          anim: String(sticker?.anim || 'none').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'none',
+          finish: String(sticker?.finish || 'white-outline').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'white-outline',
+          opacity: clampOpacity(sticker?.opacity, 0.96),
+          rotation: clampNum(sticker?.rotation ?? 0, -360, 360, 0),
+          color: HEX_COLOR_RE.test(String(sticker?.color || '').trim()) ? String(sticker.color).trim() : '#ff2e97',
+          color2: HEX_COLOR_RE.test(String(sticker?.color2 || '').trim()) ? String(sticker.color2).trim() : '#33ccff',
+          glow: clampNum(sticker?.glow ?? 0, 0, 100, 0),
+          speed: clampNum(sticker?.speed ?? 1, 0.4, 2.5, 1),
+          flipX: Boolean(sticker?.flipX),
+          flipY: Boolean(sticker?.flipY),
+          cropShape: ALLOWED_CROP_SHAPES.has(sticker?.cropShape) ? sticker.cropShape : 'free',
+          reactive: Boolean(sticker?.reactive),
           enabled: true,
           x: 100,
           y: 100,
-          width: Number(sticker.size || 140),
-          height: Number(sticker.size || 140)
+          width: sz,
+          height: sz
         };
         config.stickers = [...(config.stickers || []), created];
         saveConfig(config);
@@ -337,8 +481,12 @@ function createWebServer() {
           return sendJson(res, 200, formatWebConfig());
         }
         if (!action && req.method === 'PATCH') {
-          const patch = sanitizeStickerPatch(await readBody(req));
-          config.stickers = (config.stickers || []).map((s) => (s.id === id ? { ...s, ...patch } : s));
+          const existing = (config.stickers || []).find((s) => s.id === id);
+          const rawPatch = await readBody(req);
+          if (!existing) return sendJson(res, 404, { error: 'Sticker not found' });
+          const sanitized = sanitizeStickerPatch(rawPatch, existing);
+          if (!sanitized.ok) return sendJson(res, 400, { error: sanitized.error });
+          config.stickers = (config.stickers || []).map((s) => (s.id === id ? { ...s, ...sanitized.patch } : s));
           saveConfig(config);
           return sendJson(res, 200, formatWebConfig());
         }
@@ -402,22 +550,23 @@ function createWebServer() {
         if (decoded === null) return sendJson(res, 400, { error: 'Invalid URI encoding' });
         const name = path.basename(decoded);
         const full = path.resolve(STICKERS_DIR, name);
-        if (isInsideDir(STICKERS_DIR, full) && fs.existsSync(full) && fs.statSync(full).isFile()) {
-          const ext = path.extname(full).toLowerCase();
+        const realTarget = resolveContainedRealPath(STICKERS_DIR, full);
+        if (realTarget) {
+          const ext = path.extname(realTarget).toLowerCase();
           res.writeHead(200, {
             ...SECURITY_HEADERS,
             'Content-Security-Policy': "default-src 'none'; sandbox; style-src 'unsafe-inline';",
             'Content-Type': MIME_TYPES[ext] || 'application/octet-stream'
           });
-          return fs.createReadStream(full).pipe(res);
+          return fs.createReadStream(realTarget).pipe(res);
         }
         res.writeHead(404, SECURITY_HEADERS);
         return res.end('Not Found');
       }
 
       if (url.pathname === '/shared/widget-registry.js') {
-        const regPath = path.join(SHARED_DIR, 'widget-registry.js');
-        if (!fs.existsSync(regPath) || !fs.statSync(regPath).isFile()) {
+        const regPath = resolveContainedRealPath(SHARED_DIR, path.join(SHARED_DIR, 'widget-registry.js'));
+        if (!regPath) {
           res.writeHead(404, SECURITY_HEADERS);
           return res.end('Not Found');
         }
@@ -446,40 +595,42 @@ function createWebServer() {
 
       if (url.pathname === '/api/agents' && req.method === 'GET') {
         const disp = config.display?.agents || {};
-        const filterMode = url.searchParams.get('filterMode') || disp.filterMode;
-        const sortBy = url.searchParams.get('sortBy') || disp.sortBy;
-        const maxAgents = Number(url.searchParams.get('maxAgents') || disp.maxAgents || 10);
-        return sendJson(res, 200, getAgentsSnapshot({ ...disp, filterMode, sortBy, maxAgents }));
+        const safeOpts = pickSafeAgentOptions(disp, {
+          filterMode: url.searchParams.get('filterMode') || undefined,
+          sortBy: url.searchParams.get('sortBy') || undefined,
+          maxAgents: url.searchParams.has('maxAgents') ? Number(url.searchParams.get('maxAgents')) : undefined
+        });
+        return sendJson(res, 200, getAgentsSnapshot(safeOpts));
       }
 
       if (url.pathname === '/api/recaps' && req.method === 'GET') {
-        return sendJson(res, 200, getRecapSnapshot(config.recapState));
+        return sendJson(res, 200, sanitizeRecapSnapshotForWeb(getRecapSnapshot(config.recapState)));
       }
 
       if (url.pathname === '/api/recaps/doc' && req.method === 'GET') {
         const file = url.searchParams.get('file') || null;
-        return sendJson(res, 200, getRecapDocument(file, config.recapState));
+        return sendJson(res, 200, sanitizeRecapDocForWeb(getRecapDocument(file, config.recapState)));
       }
 
       if (url.pathname === '/api/recaps/open' && req.method === 'POST') {
         const { fileName } = await readBody(req);
         const report = resolveRecapFile(fileName || null);
-        if (!report) return sendJson(res, 404, { ok: false, snapshot: getRecapSnapshot(config.recapState) });
+        if (!report) return sendJson(res, 404, { ok: false, snapshot: sanitizeRecapSnapshotForWeb(getRecapSnapshot(config.recapState)) });
         config.recapState = markRecapOpened(config.recapState, report);
         saveConfig(config);
-        return sendJson(res, 200, { ok: true, fileName: report.fileName, snapshot: getRecapSnapshot(config.recapState) });
+        return sendJson(res, 200, { ok: true, fileName: report.fileName, snapshot: sanitizeRecapSnapshotForWeb(getRecapSnapshot(config.recapState)) });
       }
 
       if (url.pathname === '/api/recaps/toggle-read' && req.method === 'POST') {
         const { fileName, isRead } = await readBody(req);
         const report = resolveRecapFile(fileName || null);
-        if (!report) return sendJson(res, 404, { ok: false, snapshot: getRecapSnapshot(config.recapState) });
+        if (!report) return sendJson(res, 404, { ok: false, snapshot: sanitizeRecapSnapshotForWeb(getRecapSnapshot(config.recapState)) });
         const snapBefore = getRecapSnapshot(config.recapState);
         const current = (snapBefore.reports || []).find((r) => r.fileName === report.fileName);
         const nextRead = typeof isRead === 'boolean' ? isRead : !(current && current.opened);
         config.recapState = setRecapReadState(config.recapState, report, nextRead);
         saveConfig(config);
-        return sendJson(res, 200, { ok: true, opened: nextRead, snapshot: getRecapSnapshot(config.recapState) });
+        return sendJson(res, 200, { ok: true, opened: nextRead, snapshot: sanitizeRecapSnapshotForWeb(getRecapSnapshot(config.recapState)) });
       }
 
       if (url.pathname === '/api/media' && req.method === 'GET') {
@@ -496,14 +647,15 @@ function createWebServer() {
       if (decodedPath === null) return sendJson(res, 400, { error: 'Invalid URI encoding' });
       const filePath = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
       const resolved = path.resolve(RENDERER_DIR, filePath);
-      if (!isInsideDir(RENDERER_DIR, resolved) || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      const realStatic = resolveContainedRealPath(RENDERER_DIR, resolved);
+      if (!realStatic) {
         res.writeHead(404, SECURITY_HEADERS);
         return res.end('Not Found');
       }
 
-      const ext = path.extname(resolved).toLowerCase();
+      const ext = path.extname(realStatic).toLowerCase();
       res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-      fs.createReadStream(resolved).pipe(res);
+      fs.createReadStream(realStatic).pipe(res);
     } catch (err) {
       if (err && err.statusCode === 413) {
         res.writeHead(413, {
@@ -516,6 +668,9 @@ function createWebServer() {
           try { req.destroy(); } catch {}
         });
         return;
+      }
+      if (err && err.statusCode === 415) {
+        return sendJson(res, 415, { error: 'Unsupported Media Type: expected application/json' });
       }
       if (err && err.statusCode === 400) {
         return sendJson(res, 400, { error: 'Invalid request' });

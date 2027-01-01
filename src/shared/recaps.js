@@ -20,8 +20,24 @@ function getRecapsDir() {
 }
 
 function isInsideDir(baseDir, targetPath) {
-  const rel = path.relative(baseDir, targetPath);
-  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+  const base = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
+  const target = process.platform === 'win32' ? targetPath.toLowerCase() : targetPath;
+  const rel = path.relative(base, target);
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function resolveContainedRecapPath(baseDir, targetPath) {
+  try {
+    if (!isInsideDir(path.resolve(baseDir), path.resolve(targetPath))) return null;
+    const lst = fs.lstatSync(targetPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) return null;
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(targetPath);
+    if (!isInsideDir(realBase, realTarget)) return null;
+    return realTarget;
+  } catch {
+    return null;
+  }
 }
 
 function stripMarkdown(text) {
@@ -50,7 +66,8 @@ function formatFrenchDate(isoDate, fallbackMs) {
 function parseReportFile(fullPath, fileName) {
   let stat;
   try {
-    stat = fs.statSync(fullPath);
+    stat = fs.lstatSync(fullPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return null;
   } catch {
     return null;
   }
@@ -132,8 +149,9 @@ function getRecapSnapshot(recapState = {}, options = {}) {
     } catch {}
 
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
-      const fullPath = path.join(dir, entry.name);
+      if (entry.isSymbolicLink() || !entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
+      const fullPath = resolveContainedRecapPath(dir, path.join(dir, entry.name));
+      if (!fullPath) continue;
       const parsed = parseReportFile(fullPath, entry.name);
       if (!parsed) continue;
       const openRecord = openedMap[parsed.fileName];
@@ -180,8 +198,8 @@ function resolveRecapFile(fileName = null, options = {}) {
   if (fileName) {
     const clean = path.basename(String(fileName).trim());
     if (!clean.toLowerCase().endsWith('.md')) return null;
-    const target = path.resolve(dir, clean);
-    if (!isInsideDir(dir, target) || !fs.existsSync(target)) return null;
+    const target = resolveContainedRecapPath(dir, path.resolve(dir, clean));
+    if (!target) return null;
     return parseReportFile(target, clean);
   }
 

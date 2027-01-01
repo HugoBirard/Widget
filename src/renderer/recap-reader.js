@@ -14,7 +14,7 @@
       .replace(/'/g, '&#39;');
 
   function formatInline(raw) {
-    let s = esc(raw);
+    let s = esc(String(raw ?? '').replace(/\u0000/g, ''));
     // Inline code first (protect content from emphasis rules)
     const codeTokens = [];
     s = s.replace(/`([^`]+)`/g, (_m, code) => {
@@ -22,7 +22,9 @@
       codeTokens.push(`<code class="rr-code-inline">${code}</code>`);
       return `\u0000CODE${idx}\u0000`;
     });
-    // Links [label](url) — strictly validate via new URL() (https:/http: only) and reject control chars/placeholders
+    // Links [label](url) — strictly validate via new URL() (https: only), reject control chars/placeholders,
+    // and tokenize generated HTML before emphasis rules so `*` / `**` inside URLs or attributes cannot corrupt markup
+    const linkTokens = [];
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, rawHref) => {
       if (/[\u0000-\u001f\u007f]/.test(rawHref)) {
         return label;
@@ -34,17 +36,21 @@
       } catch {
         parsed = null;
       }
-      if (parsed && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+      const idx = linkTokens.length;
+      if (parsed && parsed.protocol === 'https:') {
         const safeHref = esc(parsed.href);
-        return `<a class="rr-link" href="${safeHref}" data-ext-url="${safeHref}">${label} ↗</a>`;
+        linkTokens.push(`<a class="rr-link" href="${safeHref}" data-ext-url="${safeHref}">${label} ↗</a>`);
+      } else {
+        linkTokens.push(`<span class="rr-file-pill" title="${esc(decodedHref)}">${label}</span>`);
       }
-      return `<span class="rr-file-pill" title="${esc(decodedHref)}">${label}</span>`;
+      return `\u0000LINK${idx}\u0000`;
     });
     // Bold + Italic
     s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
-    // Restore inline code
+    // Restore links first (so inline code inside link labels is also restored), then inline code
+    s = s.replace(/\u0000LINK(\d+)\u0000/g, (_m, i) => linkTokens[Number(i)] || '');
     s = s.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeTokens[Number(i)] || '');
     return s;
   }

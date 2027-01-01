@@ -14,6 +14,45 @@ const POWERSHELL_EXE = path.join(
 );
 const RENDERER_HTML_PATH = path.resolve(__dirname, '..', 'renderer', 'index.html');
 const ALLOWED_TRIGGER_TABS = new Set(['style', 'display', 'stickers', 'settings', 'catalog']);
+const SAFE_AGENT_OPT_KEYS = ['filterMode', 'recentHours', 'maxAgents', 'activityLogLimit', 'sortBy', 'showSubagents', 'showThinking'];
+
+function pickSafeAgentOptions(disp, opts) {
+  const out = {};
+  for (const key of SAFE_AGENT_OPT_KEYS) {
+    if (opts && Object.prototype.hasOwnProperty.call(opts, key) && opts[key] !== undefined) {
+      out[key] = opts[key];
+    } else if (disp && Object.prototype.hasOwnProperty.call(disp, key) && disp[key] !== undefined) {
+      out[key] = disp[key];
+    }
+  }
+  return out;
+}
+
+function readTriggerFileSafe(filePath, maxBytes = 256) {
+  let fd = null;
+  try {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    fd = fs.openSync(filePath, flags);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    const lst = fs.lstatSync(filePath);
+    if (lst.isSymbolicLink() || !lst.isFile()) return null;
+    const buf = Buffer.alloc(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const bytesRead = fs.readSync(fd, buf, offset, st.size - offset, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    return buf.subarray(0, offset).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
 
 function assertTrustedSender(event) {
   const senderUrl = String(event?.senderFrame?.url || event?.sender?.getURL?.() || '');
@@ -553,7 +592,20 @@ function bringStudioToFront() {
   }, 220);
 }
 
+function sanitizeStudioTab(rawTab, fallback = 'stickers') {
+  const val = String(rawTab || '').trim().toLowerCase();
+  if (ALLOWED_TRIGGER_TABS.has(val)) return val;
+  if (val.startsWith('display:')) {
+    const widgetId = val.slice('display:'.length);
+    if (Object.prototype.hasOwnProperty.call(WIDGET_META, widgetId)) {
+      return `display:${widgetId}`;
+    }
+  }
+  return fallback;
+}
+
 function openStudioWindow(tab = 'stickers') {
+  const safeTab = sanitizeStudioTab(tab, 'stickers');
   if (studioWin && !studioWin.isDestroyed()) {
     try { studioWin.destroy(); } catch {}
     studioWin = null;
@@ -585,7 +637,7 @@ function openStudioWindow(tab = 'stickers') {
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
   studioWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   studioWin.webContents.on('will-navigate', (e) => e.preventDefault());
-  studioWin.loadFile(htmlPath, { query: { studio: '1', tab } });
+  studioWin.loadFile(htmlPath, { query: { studio: '1', tab: safeTab } });
   studioWin.once('ready-to-show', () => bringStudioToFront());
   studioWin.on('blur', () => scheduleSurfaceRefresh());
   studioWin.on('closed', () => {
@@ -1271,7 +1323,7 @@ handleTrusted('get-system', () => {
 handleTrusted('get-agents', (_event, opts = {}) => {
   if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   const disp = config.display?.agents || {};
-  return getAgentsSnapshot({ ...disp, ...(opts || {}) });
+  return getAgentsSnapshot(pickSafeAgentOptions(disp, opts || {}));
 });
 
 handleTrusted('open-agent-folder', (_event, agentId) => {
@@ -1376,20 +1428,21 @@ function startExternalTriggerWatcher() {
   }
   setInterval(() => {
     try {
-      if (isRegularFile(editTriggerPath)) {
-        fs.unlinkSync(editTriggerPath);
+      const editRaw = readTriggerFileSafe(editTriggerPath, 256);
+      if (editRaw !== null) {
+        try { fs.unlinkSync(editTriggerPath); } catch {}
         setEditMode(config.locked);
       }
-      if (isRegularFile(studioTriggerPath)) {
-        const rawTab = fs.readFileSync(studioTriggerPath, 'utf8').trim().toLowerCase();
-        fs.unlinkSync(studioTriggerPath);
-        const tab = ALLOWED_TRIGGER_TABS.has(rawTab) ? rawTab : 'style';
+      const studioRaw = readTriggerFileSafe(studioTriggerPath, 256);
+      if (studioRaw !== null) {
+        try { fs.unlinkSync(studioTriggerPath); } catch {}
+        const tab = sanitizeStudioTab(studioRaw, 'style');
         openStudioWindow(tab);
       }
-      if (isRegularFile(moduleTriggerPath)) {
-        const raw = fs.readFileSync(moduleTriggerPath, 'utf8').trim().toLowerCase();
-        fs.unlinkSync(moduleTriggerPath);
-        const [modName, flag] = raw.split(':');
+      const modRaw = readTriggerFileSafe(moduleTriggerPath, 256);
+      if (modRaw !== null) {
+        try { fs.unlinkSync(moduleTriggerPath); } catch {}
+        const [modName, flag] = modRaw.trim().toLowerCase().split(':');
         const explicit = flag === 'on' ? true : (flag === 'off' ? false : undefined);
         if (modName === 'widgets' || modName === 'stickers' || modName === 'visuel') {
           toggleModule(modName, explicit);

@@ -692,8 +692,10 @@ window.renderStickerVisual = function (sticker, { thumb = false } = {}) {
     const preset = window.BUILTIN_STICKERS.find((b) => b.id === sticker.value) || window.BUILTIN_STICKERS[0];
     inner = preset.svg(color, color2);
   } else if (sticker.kind === 'image') {
-    const rawSrc = String(sticker.srcUrl || sticker.value || '').trim();
-    const safeSrc = /^(https?:|file:|data:image\/|\/stickers\/)/i.test(rawSrc) ? escAttr(rawSrc) : '';
+    const rawSrc = String(
+      Object.prototype.hasOwnProperty.call(sticker, 'srcUrl') ? (sticker.srcUrl || '') : (sticker.value || '')
+    ).trim();
+    const safeSrc = /^(https:|file:|data:image\/|\/stickers\/)/i.test(rawSrc) ? escAttr(rawSrc) : '';
     const pixCls = isPixel ? ' is-pixelated' : (sharpness === 'hd' || sharpenLevel > 0 ? ' is-crisp-hd' : '');
     inner = `<img class="sticker-img crop-${cropShape}${pixCls}" src="${safeSrc}" alt="" draggable="false" />`;
   } else if (sticker.kind === 'text') {

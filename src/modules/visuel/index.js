@@ -23,7 +23,13 @@ function createVisuelModule() {
   const switchScript = path.join(backupDir, 'Switch-Rendu.ps1');
 
   function isAvailable() {
-    return process.platform === 'win32' && fs.existsSync(switchScript);
+    if (process.platform !== 'win32') return false;
+    try {
+      const st = fs.lstatSync(switchScript);
+      return st.isFile() && !st.isSymbolicLink();
+    } catch {
+      return false;
+    }
   }
 
   function getMode() {
