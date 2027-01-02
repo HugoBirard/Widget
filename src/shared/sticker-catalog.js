@@ -347,9 +347,12 @@ const SURPRISE_THEMES = [
 
 let cache = null;
 let itemById = null;
-let foldedIndex = null; // parallel array of folded searchable strings for instant accent-free search
+let foldedIndex = null; // lazily built only when a text search runs
+let metaCache = null; // tiny { total, styles } parsed from first 4 KB without loading 4.33 MB items
+let evictTimer = null;
 let liveTotalCount = DEFAULT_LIVE_TOTAL;
 
+const CATALOG_IDLE_EVICT_MS = 2 * 60 * 1000;
 const liveQueryCache = new Map();
 const liveItemCache = new Map();
 const LIVE_CACHE_TTL_MS = 90 * 1000;
@@ -395,30 +398,109 @@ function editDistanceBounded(a, b, maxDist = 2) {
   return prev[bl];
 }
 
+function unloadCatalog() {
+  if (evictTimer) {
+    clearTimeout(evictTimer);
+    evictTimer = null;
+  }
+  cache = null;
+  itemById = null;
+  foldedIndex = null;
+}
+
+function scheduleCatalogEvict() {
+  if (evictTimer) clearTimeout(evictTimer);
+  evictTimer = setTimeout(() => {
+    evictTimer = null;
+    unloadCatalog();
+  }, CATALOG_IDLE_EVICT_MS);
+  if (typeof evictTimer.unref === 'function') {
+    evictTimer.unref();
+  }
+}
+
+function readCatalogHeaderMeta() {
+  if (metaCache) return metaCache;
+  if (cache) {
+    metaCache = {
+      total: Number(cache.total || 0),
+      styles: Array.isArray(cache.styles) ? cache.styles : []
+    };
+    return metaCache;
+  }
+  let fd = null;
+  try {
+    fd = fs.openSync(CATALOG_PATH, fs.constants.O_RDONLY);
+    const buf = Buffer.alloc(4096);
+    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (bytesRead > 0) {
+      const head = buf.subarray(0, bytesRead).toString('utf8');
+      const itemsIdx = head.indexOf(',"items":[');
+      if (itemsIdx > 0) {
+        const parsed = JSON.parse(`${head.slice(0, itemsIdx)}}`);
+        if (typeof parsed.total === 'number' && Array.isArray(parsed.styles)) {
+          metaCache = { total: parsed.total, styles: parsed.styles };
+          return metaCache;
+        }
+      }
+    }
+  } catch {
+    // Fallback below
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+  const cat = loadCatalog();
+  metaCache = {
+    total: Number(cat.total || 0),
+    styles: Array.isArray(cat.styles) ? cat.styles : []
+  };
+  return metaCache;
+}
+
 function loadCatalog() {
-  if (cache) return cache;
+  if (cache) {
+    scheduleCatalogEvict();
+    return cache;
+  }
   try {
     const raw = fs.readFileSync(CATALOG_PATH, 'utf8');
     cache = JSON.parse(raw);
     itemById = new Map();
     const items = cache.items || [];
-    foldedIndex = new Array(items.length);
     for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      itemById.set(it.id, it);
-      const folded = foldText(`${it.n} ${it.l} ${it.t || ''}`);
-      foldedIndex[i] = {
-        full: folded,
-        name: foldText(it.n),
-        words: folded.split(' ').filter((w) => w.length >= 3)
-      };
+      itemById.set(items[i].id, items[i]);
     }
+    foldedIndex = null;
+    metaCache = {
+      total: Number(cache.total || 0),
+      styles: Array.isArray(cache.styles) ? cache.styles : []
+    };
   } catch {
     cache = { total: 0, styles: [], items: [] };
     itemById = new Map();
     foldedIndex = [];
   }
+  scheduleCatalogEvict();
   return cache;
+}
+
+function ensureFoldedIndex() {
+  const cat = loadCatalog();
+  if (foldedIndex) return foldedIndex;
+  const items = cat.items || [];
+  foldedIndex = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const folded = foldText(`${it.n} ${it.l} ${it.t || ''}`);
+    foldedIndex[i] = {
+      full: folded,
+      name: foldText(it.n),
+      words: folded.split(' ').filter((w) => w.length >= 3)
+    };
+  }
+  return foldedIndex;
 }
 
 function getAllStyles(cat) {
@@ -430,21 +512,24 @@ function getAllStyles(cat) {
 }
 
 function getCatalogMeta() {
-  const cat = loadCatalog();
-  const localTotal = cat.total || 0;
+  const meta = readCatalogHeaderMeta();
+  const localTotal = meta.total || 0;
   return {
     total: localTotal,
     liveTotal: liveTotalCount,
     combinedTotal: localTotal + liveTotalCount,
-    styles: getAllStyles(cat),
+    styles: getAllStyles(meta),
     universes: CATALOG_UNIVERSES
   };
 }
 
 function getCatalogItem(id) {
-  loadCatalog();
   const key = String(id || '');
-  return itemById.get(key) || liveItemCache.get(key) || null;
+  const liveHit = liveItemCache.get(key);
+  if (liveHit) return liveHit;
+  if (key.startsWith('7tv-')) return null;
+  loadCatalog();
+  return itemById.get(key) || null;
 }
 
 function rememberLiveItem(item) {
@@ -543,7 +628,7 @@ async function resolveCatalogItemAsync(id) {
 }
 
 async function queryLive7tv({ q = '', license = 'all', animOnly = false, animFilter, page = 1, pageSize = 48 } = {}) {
-  const cat = loadCatalog();
+  const cat = readCatalogHeaderMeta();
   const localTotal = cat.total || 0;
   const af = resolveAnimFilter({ animOnly, animFilter });
   const size = Math.max(12, Math.min(72, Number(pageSize) || 48));
@@ -676,6 +761,7 @@ function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false
     .slice(0, 14)
     .map(([name, count]) => ({ name, count }));
 
+  const activeFoldedIndex = termGroups.length ? ensureFoldedIndex() : null;
   const scored = [];
   for (const { it, idx } of styleFiltered) {
     if (license && license !== 'all' && it.l !== license) continue;
@@ -683,7 +769,7 @@ function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false
       scored.push({ it, score: 1 });
       continue;
     }
-    const fi = foldedIndex[idx];
+    const fi = activeFoldedIndex[idx];
     let ok = true;
     let score = 0;
     for (const alts of termGroups) {
@@ -721,9 +807,10 @@ function queryCatalog({ q = '', style = 'all', license = 'all', animOnly = false
   // Typo-tolerant fuzzy fallback if exact substring search returned 0 results (e.g. "pikchu", "dracofeu", "lufy")
   let fuzzyUsed = false;
   if (scored.length === 0 && rawTerms.length > 0 && rawTerms.every((t) => t.length >= 4)) {
+    const fiArr = activeFoldedIndex || ensureFoldedIndex();
     for (const { it, idx } of styleFiltered) {
       if (license && license !== 'all' && it.l !== license) continue;
-      const fi = foldedIndex[idx];
+      const fi = fiArr[idx];
       let allMatched = true;
       let distSum = 0;
       for (const term of rawTerms) {
@@ -881,6 +968,7 @@ module.exports = {
   fetchAllowedStickerImage,
   getCatalogMeta,
   getCatalogItem,
+  unloadCatalog,
   resolveCatalogItemAsync,
   queryCatalog,
   queryLive7tv,

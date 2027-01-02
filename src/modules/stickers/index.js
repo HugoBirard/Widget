@@ -230,10 +230,22 @@ function createStickersModule(ctx) {
     return STICKER_LIBRARY_DIR;
   }
 
-  function listLibrary() {
+  let libraryCache = null;
+  let libraryCacheTs = 0;
+  const LIBRARY_CACHE_TTL_MS = 5000;
+
+  function invalidateLibraryCache() {
+    libraryCache = null;
+    libraryCacheTs = 0;
+  }
+
+  function listLibrary(force = false) {
+    if (!force && libraryCache && Date.now() - libraryCacheTs < LIBRARY_CACHE_TTL_MS) {
+      return libraryCache;
+    }
     ensureLibraryDir();
     try {
-      return fs
+      libraryCache = fs
         .readdirSync(STICKER_LIBRARY_DIR)
         .filter((f) => IMAGE_EXTS.has(path.extname(f).toLowerCase()))
         .sort()
@@ -250,6 +262,8 @@ function createStickersModule(ctx) {
             srcUrl: pathToFileURL(fullPath).href
           };
         });
+      libraryCacheTs = Date.now();
+      return libraryCache;
     } catch {
       return [];
     }
@@ -322,6 +336,7 @@ function createStickersModule(ctx) {
         });
         if (!buf) return null;
         fs.writeFileSync(libDest, buf);
+        invalidateLibraryCache();
         // Automatically HD-upscale small static PNG/JPG catalog stickers (Splatoon, Street Art, B-SIDE) to ~960px!
         if (!item.px && !item.a && STATIC_UPSCALE_EXTS.has(ext.toLowerCase())) {
           await upscaleStaticImage(libDest, libDest, 960);
@@ -351,6 +366,7 @@ function createStickersModule(ctx) {
   }
 
   function openLibraryFolder() {
+    invalidateLibraryCache();
     ensureLibraryDir();
     shell.openPath(STICKER_LIBRARY_DIR);
     return STICKER_LIBRARY_DIR;

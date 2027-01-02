@@ -178,7 +178,25 @@ html[data-theme="light"] body.dashboard-mode {
   padding: 14px 24px;
   border-bottom: 1px solid var(--border-subtle);
   background: rgba(17, 17, 27, 0.72);
+}
+body.dashboard-mode .web-topbar {
   backdrop-filter: blur(14px);
+}
+
+/* Pause all CSS animations when window is hidden, in Game Mode, or system locked/suspended */
+body.paused *,
+body.paused *::before,
+body.paused *::after {
+  animation-play-state: paused !important;
+}
+
+/* Disable redundant backdrop-filter on frameless desktop widget surfaces (keep only in dashboard-mode) */
+body.single-mode .widget-card,
+body.single-mode .widget-frame,
+body.single-mode .web-topbar,
+body.single-mode .cat-lightbox {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .web-brand {

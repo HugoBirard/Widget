@@ -4,6 +4,9 @@ const fs = require('fs');
 
 let prevCpuSnapshot = snapshotCpu();
 let prettyOsNameCache = null;
+const initialCpus = os.cpus();
+const CACHED_CPU_CORES = initialCpus.length;
+const CACHED_CPU_MODEL = (initialCpus[0]?.model || 'CPU').replace(/\s+/g, ' ').trim();
 
 function snapshotCpu() {
   const cpus = os.cpus();
@@ -63,8 +66,8 @@ function getSystemStats() {
 
   return {
     cpuPercent: getCpuPercent(),
-    cpuCores: os.cpus().length,
-    cpuModel: (os.cpus()[0]?.model || 'CPU').replace(/\s+/g, ' ').trim(),
+    cpuCores: CACHED_CPU_CORES,
+    cpuModel: CACHED_CPU_MODEL,
     memUsedGb: Number((usedMem / 1024 ** 3).toFixed(1)),
     memTotalGb: Number((totalMem / 1024 ** 3).toFixed(1)),
     memPercent,

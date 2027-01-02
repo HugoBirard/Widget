@@ -145,10 +145,11 @@ function describeToolCall(name, rawArgs) {
   return { kind: 'tool', label: `Outil : ${name}`, detail: '' };
 }
 
-// Per-conversation parse cache: id -> { mtimeMs, size, parsed }
+// Per-transcript parse cache: transcriptPath -> { mtimeMs, size, byteOffset, acc, parsed }
 const parseCache = new Map();
 const MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024;
 const MAX_PARSE_CACHE_ENTRIES = 100;
+const MAX_ACC_RECENT_EVENTS = 80;
 
 function isContainedPath(baseDir, targetPath) {
   const base = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
@@ -167,294 +168,364 @@ function setBoundedCache(key, value) {
   parseCache.set(key, value);
 }
 
-function parseTranscript(agentId, transcriptPath, baseDir = null) {
+function createEmptyAccumulator() {
+  return {
+    stepCount: 0,
+    firstUserRequest: '',
+    isSubagent: false,
+    parentId: null,
+    subagentPrompt: '',
+    modelRaw: '',
+    focus: '',
+    checklist: [],
+    totalInput: 0,
+    totalCache: 0,
+    totalOutput: 0,
+    startedTs: null,
+    lastTs: null,
+    lastAction: '',
+    lastActionKind: 'idle',
+    lastThinking: '',
+    lastAssistantMsg: '',
+    recentEvents: [],
+    spawnedChildren: [],
+    pendingSubagentCalls: [],
+    waitingForUser: false,
+    hasActiveStepStatus: false,
+    lastStepIsError: false,
+    lastPlannerCalledAsk: false,
+    lastStepType: '',
+    lastStepHasTools: false
+  };
+}
+
+function cloneAccumulator(acc) {
+  return {
+    ...acc,
+    checklist: acc.checklist.slice(),
+    recentEvents: acc.recentEvents.slice(),
+    spawnedChildren: acc.spawnedChildren.slice(),
+    pendingSubagentCalls: acc.pendingSubagentCalls.slice()
+  };
+}
+
+function applyStepToAccumulator(acc, step, agentId) {
+  const idx = acc.stepCount++;
+  const stepType = String(step.type || '');
+  const stepStatus = String(step.status || '');
+  const source = String(step.source || '');
+  const ts = parseIsoTs(step.created_at);
+  if (ts !== null) {
+    if (acc.startedTs === null) acc.startedTs = ts;
+    acc.lastTs = ts;
+  }
+
+  acc.lastStepType = stepType;
+  acc.lastStepHasTools = Array.isArray(step.tool_calls) && step.tool_calls.length > 0;
+
+  const stUpper = stepStatus.toUpperCase();
+  acc.hasActiveStepStatus = stUpper === 'RUNNING' || stUpper === 'PENDING' || stUpper === 'IN_PROGRESS' || stUpper === 'EXECUTING';
+
+  const content = String(step.content || '');
+
+  if (idx === 0) {
+    if (stepType === 'USER_INPUT' || source === 'USER_EXPLICIT') {
+      const m = USER_REQ_RE.exec(content);
+      acc.firstUserRequest = (m ? m[1] : content).trim();
+    } else if (stepType === 'SYSTEM_MESSAGE' || source === 'SYSTEM') {
+      const sm = SENDER_RE.exec(content);
+      if (sm && sm[1].toLowerCase() !== agentId.toLowerCase()) {
+        acc.isSubagent = true;
+        acc.parentId = sm[1];
+      }
+      const cm = /content=([\s\S]+)/.exec(content);
+      if (cm) {
+        acc.subagentPrompt = cm[1].replace(/<\/SYSTEM_MESSAGE>[\s\S]*/, '').trim();
+      }
+    }
+  }
+
+  if (stepType === 'USER_INPUT' || source === 'USER_EXPLICIT') {
+    acc.waitingForUser = false;
+    acc.lastPlannerCalledAsk = false;
+    acc.lastStepIsError = false;
+    const m = USER_REQ_RE.exec(content);
+    const reqTxt = (m ? m[1] : content).trim();
+    if (!acc.firstUserRequest) acc.firstUserRequest = reqTxt;
+    acc.lastAction = `Demande : ${truncate(reqTxt, 90)}`;
+    acc.lastActionKind = 'user';
+    acc.recentEvents.push({ ts, kind: 'user', label: 'Message utilisateur', detail: truncate(reqTxt, 140), status: 'done' });
+  } else if (stepType === 'PLANNER_RESPONSE') {
+    acc.lastStepIsError = stUpper === 'ERROR' || stUpper === 'FAILED';
+    if (step.model) acc.modelRaw = String(step.model);
+    acc.totalInput += Number(step.input_tokens || 0);
+    acc.totalCache += Number(step.cache_read_tokens || 0);
+    acc.totalOutput += Number(step.output_tokens || 0);
+
+    const thinking = String(step.thinking || '').trim();
+    if (thinking) {
+      acc.lastThinking = truncate(thinking, 220);
+      acc.recentEvents.push({ ts, kind: 'thought', label: 'Réflexion', detail: truncate(thinking, 180), status: 'done' });
+    }
+
+    const tcs = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+    acc.lastPlannerCalledAsk = false;
+
+    for (const tc of tcs) {
+      if (!tc || typeof tc !== 'object') continue;
+      const tcName = String(tc.name || '');
+      const tcArgs = tc.args && typeof tc.args === 'object' ? tc.args : {};
+      const { kind, label, detail } = describeToolCall(tcName, tcArgs);
+
+      if (tcName === 'update_focus') {
+        const nf = String(decodeArg(tcArgs.focus) || '').trim();
+        if (nf) {
+          acc.focus = nf;
+          acc.lastAction = nf;
+          acc.lastActionKind = 'focus';
+        }
+      } else if (tcName === 'update_steps') {
+        const parsedSteps = decodeArg(tcArgs.steps);
+        if (Array.isArray(parsedSteps)) {
+          acc.checklist = parsedSteps
+            .filter((s) => s && typeof s === 'object' && s.title)
+            .map((s) => ({ title: String(s.title), status: String(s.status || 'pending') }));
+        }
+      } else if (tcName === 'ask_question') {
+        acc.waitingForUser = true;
+        acc.lastPlannerCalledAsk = true;
+        acc.lastAction = detail ? `${label} : ${detail}` : label;
+        acc.lastActionKind = 'waiting';
+      } else if (tcName === 'invoke_subagent') {
+        acc.pendingSubagentCalls.push({
+          role: String(decodeArg(tcArgs.Role) || ''),
+          type: String(decodeArg(tcArgs.TypeName) || '')
+        });
+        acc.lastAction = label;
+        acc.lastActionKind = 'subagent';
+      } else {
+        acc.lastAction = label;
+        acc.lastActionKind = kind;
+      }
+
+      if (tcName !== 'update_focus' && tcName !== 'update_steps') {
+        acc.recentEvents.push({
+          ts,
+          kind,
+          label,
+          detail,
+          status: acc.hasActiveStepStatus ? 'running' : 'done'
+        });
+      }
+    }
+
+    if (content) {
+      acc.lastAssistantMsg = truncate(content, 160);
+      if (!tcs.length) {
+        acc.lastAction = truncate(content, 100);
+        acc.lastActionKind = 'message';
+        acc.recentEvents.push({ ts, kind: 'message', label: 'Réponse', detail: truncate(content, 160), status: 'done' });
+      }
+      if (content.includes('BLOCKED') && (content.includes('AUTH_REQUIRED') || content.includes('PAYMENT_REQUIRED'))) {
+        acc.waitingForUser = true;
+      } else if (!acc.lastPlannerCalledAsk) {
+        acc.waitingForUser = false;
+      }
+    } else if (tcs.length && !acc.lastPlannerCalledAsk) {
+      acc.waitingForUser = false;
+    }
+  } else if (stepType === 'GENERIC') {
+    const exitCode = step.exit_code;
+    const isErr = stUpper === 'ERROR' || stUpper === 'FAILED' || (typeof exitCode === 'number' && exitCode !== 0);
+    acc.lastStepIsError = isErr;
+
+    if (acc.pendingSubagentCalls.length) {
+      const cidMatch = CONVO_ID_RE.exec(content);
+      if (cidMatch && cidMatch[1].toLowerCase() !== agentId.toLowerCase()) {
+        const meta = acc.pendingSubagentCalls.shift();
+        acc.spawnedChildren.push({ id: cidMatch[1], role: meta.role, type: meta.type });
+      }
+    }
+
+    const bm = BROWSER_STEP_RE.exec(content);
+    if (bm) {
+      const stepNum = bm[1];
+      let bIntent = '';
+      let bUrl = '';
+      try {
+        const firstJsonLine = bm[2].split(/\r?\n/)[0];
+        const bJson = JSON.parse(firstJsonLine);
+        bIntent = String(bJson.intent || bJson.action || '');
+        if (bJson.value && typeof bJson.value === 'object') {
+          bUrl = String(bJson.value.url || bJson.value.title || '');
+        }
+      } catch {}
+      const label = `Navigateur #${stepNum}`;
+      const detail = truncate(bIntent || bUrl, 140);
+      acc.lastAction = bIntent ? `${label} : ${truncate(bIntent, 80)}` : label;
+      acc.lastActionKind = 'browser';
+      acc.recentEvents.push({ ts, kind: 'browser', label, detail, status: isErr ? 'error' : 'done' });
+    } else if (isErr) {
+      acc.recentEvents.push({
+        ts,
+        kind: 'error',
+        label: typeof exitCode === 'number' ? `Erreur (code ${exitCode})` : "Erreur d'étape",
+        detail: truncate(content, 140),
+        status: 'error'
+      });
+    }
+  }
+
+  if (acc.recentEvents.length > MAX_ACC_RECENT_EVENTS) {
+    acc.recentEvents.splice(0, acc.recentEvents.length - MAX_ACC_RECENT_EVENTS);
+  }
+}
+
+function readBytesFromOffset(filePath, startOffset, length) {
+  let fd = null;
+  try {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    fd = fs.openSync(filePath, flags);
+    const buf = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const bytesRead = fs.readSync(fd, buf, offset, length - offset, startOffset + offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    return buf.subarray(0, offset);
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function buildParsedFromAcc(acc, agentId, stat) {
+  if (!acc.stepCount) return null;
+  let title;
+  if (acc.isSubagent) {
+    title = truncate(acc.subagentPrompt, 54) || `Sous-agent ${agentId.slice(0, 8)}`;
+  } else {
+    const firstLine = (acc.firstUserRequest.split(/\r?\n/)[0] || '').trim();
+    title = truncate(firstLine, 60) || `Agent ${agentId.slice(0, 8)}`;
+  }
+
+  const stepsTotal = acc.checklist.length;
+  const stepsDone = acc.checklist.filter((s) => s.status === 'done').length;
+  const activeStepTitle = acc.checklist.find((s) => s.status === 'in_progress')?.title || '';
+
+  return {
+    id: agentId,
+    shortId: agentId.slice(0, 8),
+    title,
+    isSubagent: acc.isSubagent,
+    parentId: acc.parentId,
+    subagentRole: '',
+    subagentType: '',
+    model: formatModelName(acc.modelRaw),
+    focus: acc.focus,
+    currentAction: acc.lastAction,
+    currentActionKind: acc.lastActionKind,
+    lastThinking: acc.lastThinking,
+    lastMessage: acc.lastAssistantMsg,
+    steps: acc.checklist,
+    stepsDone,
+    stepsTotal,
+    activeStepTitle,
+    tokens: {
+      input: acc.totalInput,
+      cacheRead: acc.totalCache,
+      output: acc.totalOutput,
+      total: acc.totalInput + acc.totalCache + acc.totalOutput
+    },
+    startedAt: acc.startedTs || stat.birthtimeMs / 1000,
+    lastActivityAt: Math.max(acc.lastTs || 0, stat.mtimeMs / 1000),
+    stepCount: acc.stepCount,
+    recentEvents: acc.recentEvents.slice(-30),
+    spawnedChildren: acc.spawnedChildren,
+    _waitingForUser: acc.waitingForUser,
+    _hasActiveStepStatus: acc.hasActiveStepStatus,
+    _lastStepIsError: acc.lastStepIsError,
+    _lastStepType: acc.lastStepType,
+    _lastStepHasTools: acc.lastStepHasTools,
+    _lastPlannerCalledAsk: acc.lastPlannerCalledAsk
+  };
+}
+
+function parseTranscript(agentId, transcriptPath, realBase = null) {
   let stat;
   try {
     stat = fs.lstatSync(transcriptPath);
     if (stat.isSymbolicLink() || !stat.isFile()) return null;
     if (stat.size > MAX_TRANSCRIPT_BYTES) return null;
-    if (baseDir) {
-      const realBase = fs.realpathSync(baseDir);
-      const realTarget = fs.realpathSync(transcriptPath);
-      if (!isContainedPath(realBase, realTarget)) return null;
-    }
   } catch {
     return null;
   }
 
-  const cached = parseCache.get(agentId);
+  const cached = parseCache.get(transcriptPath);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-    setBoundedCache(agentId, cached);
+    setBoundedCache(transcriptPath, cached);
     return cached.parsed;
   }
 
-  let rawText;
+  // Only verify realpath containment on cache miss (new or modified file)
+  if (realBase) {
+    try {
+      const realTarget = fs.realpathSync(transcriptPath);
+      if (!isContainedPath(realBase, realTarget)) return null;
+    } catch {
+      return null;
+    }
+  }
+
+  const canIncremental = Boolean(cached && cached.acc && typeof cached.byteOffset === 'number' && stat.size >= cached.size && stat.size > cached.byteOffset);
+  const startOffset = canIncremental ? cached.byteOffset : 0;
+  const readLen = stat.size - startOffset;
+
+  let chunkBuf;
   try {
-    rawText = fs.readFileSync(transcriptPath, 'utf8');
+    chunkBuf = readLen > 0 ? readBytesFromOffset(transcriptPath, startOffset, readLen) : Buffer.alloc(0);
   } catch {
     return cached ? cached.parsed : null;
   }
 
-  const stepsRaw = [];
-  for (const line of rawText.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      stepsRaw.push(JSON.parse(trimmed));
-    } catch {
-      // Ignore partially flushed JSONL line while an agent is mid-write
-    }
-  }
-  if (!stepsRaw.length) return null;
+  const acc = canIncremental ? cached.acc : createEmptyAccumulator();
+  const lastNl = chunkBuf.lastIndexOf(0x0a);
+  let nextByteOffset = startOffset;
 
-  let firstUserRequest = '';
-  let isSubagent = false;
-  let parentId = null;
-  let subagentPrompt = '';
-  let modelRaw = '';
-  let focus = '';
-  let checklist = [];
-  let totalInput = 0;
-  let totalCache = 0;
-  let totalOutput = 0;
-  let startedTs = null;
-  let lastTs = null;
-  let lastAction = '';
-  let lastActionKind = 'idle';
-  let lastThinking = '';
-  let lastAssistantMsg = '';
-  const recentEvents = [];
-  const spawnedChildren = [];
-  const pendingSubagentCalls = [];
-  let waitingForUser = false;
-  let hasActiveStepStatus = false;
-  let lastStepIsError = false;
-  let lastPlannerCalledAsk = false;
-
-  for (let idx = 0; idx < stepsRaw.length; idx++) {
-    const step = stepsRaw[idx];
-    const stepType = String(step.type || '');
-    const stepStatus = String(step.status || '');
-    const source = String(step.source || '');
-    const ts = parseIsoTs(step.created_at);
-    if (ts !== null) {
-      if (startedTs === null) startedTs = ts;
-      lastTs = ts;
-    }
-
-    const stUpper = stepStatus.toUpperCase();
-    hasActiveStepStatus = stUpper === 'RUNNING' || stUpper === 'PENDING' || stUpper === 'IN_PROGRESS' || stUpper === 'EXECUTING';
-
-    const content = String(step.content || '');
-
-    if (idx === 0) {
-      if (stepType === 'USER_INPUT' || source === 'USER_EXPLICIT') {
-        const m = USER_REQ_RE.exec(content);
-        firstUserRequest = (m ? m[1] : content).trim();
-      } else if (stepType === 'SYSTEM_MESSAGE' || source === 'SYSTEM') {
-        const sm = SENDER_RE.exec(content);
-        if (sm && sm[1].toLowerCase() !== agentId.toLowerCase()) {
-          isSubagent = true;
-          parentId = sm[1];
-        }
-        const cm = /content=([\s\S]+)/.exec(content);
-        if (cm) {
-          subagentPrompt = cm[1].replace(/<\/SYSTEM_MESSAGE>[\s\S]*/, '').trim();
-        }
-      }
-    }
-
-    if (stepType === 'USER_INPUT' || source === 'USER_EXPLICIT') {
-      waitingForUser = false;
-      lastPlannerCalledAsk = false;
-      lastStepIsError = false;
-      const m = USER_REQ_RE.exec(content);
-      const reqTxt = (m ? m[1] : content).trim();
-      if (!firstUserRequest) firstUserRequest = reqTxt;
-      lastAction = `Demande : ${truncate(reqTxt, 90)}`;
-      lastActionKind = 'user';
-      recentEvents.push({ ts, kind: 'user', label: 'Message utilisateur', detail: truncate(reqTxt, 140), status: 'done' });
-      continue;
-    }
-
-    if (stepType === 'PLANNER_RESPONSE') {
-      lastStepIsError = stUpper === 'ERROR' || stUpper === 'FAILED';
-      if (step.model) modelRaw = String(step.model);
-      totalInput += Number(step.input_tokens || 0);
-      totalCache += Number(step.cache_read_tokens || 0);
-      totalOutput += Number(step.output_tokens || 0);
-
-      const thinking = String(step.thinking || '').trim();
-      if (thinking) {
-        lastThinking = truncate(thinking, 220);
-        recentEvents.push({ ts, kind: 'thought', label: 'Réflexion', detail: truncate(thinking, 180), status: 'done' });
-      }
-
-      const tcs = Array.isArray(step.tool_calls) ? step.tool_calls : [];
-      lastPlannerCalledAsk = false;
-
-      for (const tc of tcs) {
-        if (!tc || typeof tc !== 'object') continue;
-        const tcName = String(tc.name || '');
-        const tcArgs = tc.args && typeof tc.args === 'object' ? tc.args : {};
-        const { kind, label, detail } = describeToolCall(tcName, tcArgs);
-
-        if (tcName === 'update_focus') {
-          const nf = String(decodeArg(tcArgs.focus) || '').trim();
-          if (nf) {
-            focus = nf;
-            lastAction = nf;
-            lastActionKind = 'focus';
-          }
-        } else if (tcName === 'update_steps') {
-          const parsedSteps = decodeArg(tcArgs.steps);
-          if (Array.isArray(parsedSteps)) {
-            checklist = parsedSteps
-              .filter((s) => s && typeof s === 'object' && s.title)
-              .map((s) => ({ title: String(s.title), status: String(s.status || 'pending') }));
-          }
-        } else if (tcName === 'ask_question') {
-          waitingForUser = true;
-          lastPlannerCalledAsk = true;
-          lastAction = detail ? `${label} : ${detail}` : label;
-          lastActionKind = 'waiting';
-        } else if (tcName === 'invoke_subagent') {
-          pendingSubagentCalls.push({
-            role: String(decodeArg(tcArgs.Role) || ''),
-            type: String(decodeArg(tcArgs.TypeName) || '')
-          });
-          lastAction = label;
-          lastActionKind = 'subagent';
-        } else {
-          lastAction = label;
-          lastActionKind = kind;
-        }
-
-        if (tcName !== 'update_focus' && tcName !== 'update_steps') {
-          recentEvents.push({
-            ts,
-            kind,
-            label,
-            detail,
-            status: hasActiveStepStatus ? 'running' : 'done'
-          });
-        }
-      }
-
-      if (content) {
-        lastAssistantMsg = truncate(content, 160);
-        if (!tcs.length) {
-          lastAction = truncate(content, 100);
-          lastActionKind = 'message';
-          recentEvents.push({ ts, kind: 'message', label: 'Réponse', detail: truncate(content, 160), status: 'done' });
-        }
-        if (content.includes('BLOCKED') && (content.includes('AUTH_REQUIRED') || content.includes('PAYMENT_REQUIRED'))) {
-          waitingForUser = true;
-        } else if (!lastPlannerCalledAsk) {
-          waitingForUser = false;
-        }
-      } else if (tcs.length && !lastPlannerCalledAsk) {
-        waitingForUser = false;
-      }
-      continue;
-    }
-
-    if (stepType === 'GENERIC') {
-      const exitCode = step.exit_code;
-      const isErr = stUpper === 'ERROR' || stUpper === 'FAILED' || (typeof exitCode === 'number' && exitCode !== 0);
-      lastStepIsError = isErr;
-
-      if (pendingSubagentCalls.length) {
-        const cidMatch = CONVO_ID_RE.exec(content);
-        if (cidMatch && cidMatch[1].toLowerCase() !== agentId.toLowerCase()) {
-          const meta = pendingSubagentCalls.shift();
-          spawnedChildren.push({ id: cidMatch[1], role: meta.role, type: meta.type });
-        }
-      }
-
-      const bm = BROWSER_STEP_RE.exec(content);
-      if (bm) {
-        const stepNum = bm[1];
-        let bIntent = '';
-        let bUrl = '';
-        try {
-          const firstJsonLine = bm[2].split(/\r?\n/)[0];
-          const bJson = JSON.parse(firstJsonLine);
-          bIntent = String(bJson.intent || bJson.action || '');
-          if (bJson.value && typeof bJson.value === 'object') {
-            bUrl = String(bJson.value.url || bJson.value.title || '');
-          }
-        } catch {}
-        const label = `Navigateur #${stepNum}`;
-        const detail = truncate(bIntent || bUrl, 140);
-        lastAction = bIntent ? `${label} : ${truncate(bIntent, 80)}` : label;
-        lastActionKind = 'browser';
-        recentEvents.push({ ts, kind: 'browser', label, detail, status: isErr ? 'error' : 'done' });
-      } else if (isErr) {
-        recentEvents.push({
-          ts,
-          kind: 'error',
-          label: typeof exitCode === 'number' ? `Erreur (code ${exitCode})` : "Erreur d'étape",
-          detail: truncate(content, 140),
-          status: 'error'
-        });
+  if (lastNl !== -1) {
+    const completeText = chunkBuf.subarray(0, lastNl + 1).toString('utf8');
+    nextByteOffset = startOffset + lastNl + 1;
+    for (const line of completeText.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        applyStepToAccumulator(acc, JSON.parse(trimmed), agentId);
+      } catch {
+        // Ignore partially flushed JSONL line while an agent is mid-write
       }
     }
   }
 
-  let title;
-  if (isSubagent) {
-    title = truncate(subagentPrompt, 54) || `Sous-agent ${agentId.slice(0, 8)}`;
-  } else {
-    const firstLine = (firstUserRequest.split(/\r?\n/)[0] || '').trim();
-    title = truncate(firstLine, 60) || `Agent ${agentId.slice(0, 8)}`;
+  let viewAcc = acc;
+  if (lastNl + 1 < chunkBuf.length) {
+    const tailText = chunkBuf.subarray(lastNl + 1).toString('utf8').trim();
+    if (tailText) {
+      try {
+        const tailStep = JSON.parse(tailText);
+        viewAcc = cloneAccumulator(acc);
+        applyStepToAccumulator(viewAcc, tailStep, agentId);
+      } catch {
+        // Ignore partially flushed JSONL line
+      }
+    }
   }
 
-  const lastStep = stepsRaw[stepsRaw.length - 1];
-  const lastStepType = String(lastStep.type || '');
-  const lastStepHasTools = Array.isArray(lastStep.tool_calls) && lastStep.tool_calls.length > 0;
-  const stepsTotal = checklist.length;
-  const stepsDone = checklist.filter((s) => s.status === 'done').length;
-  const activeStepTitle = checklist.find((s) => s.status === 'in_progress')?.title || '';
+  const parsed = buildParsedFromAcc(viewAcc, agentId, stat);
+  if (!parsed) return null;
 
-  const parsed = {
-    id: agentId,
-    shortId: agentId.slice(0, 8),
-    title,
-    isSubagent,
-    parentId,
-    subagentRole: '',
-    subagentType: '',
-    model: formatModelName(modelRaw),
-    focus,
-    currentAction: lastAction,
-    currentActionKind: lastActionKind,
-    lastThinking,
-    lastMessage: lastAssistantMsg,
-    steps: checklist,
-    stepsDone,
-    stepsTotal,
-    activeStepTitle,
-    tokens: {
-      input: totalInput,
-      cacheRead: totalCache,
-      output: totalOutput,
-      total: totalInput + totalCache + totalOutput
-    },
-    startedAt: startedTs || stat.birthtimeMs / 1000,
-    lastActivityAt: Math.max(lastTs || 0, stat.mtimeMs / 1000),
-    stepCount: stepsRaw.length,
-    recentEvents: recentEvents.slice(-30),
-    spawnedChildren,
-    _waitingForUser: waitingForUser,
-    _hasActiveStepStatus: hasActiveStepStatus,
-    _lastStepIsError: lastStepIsError,
-    _lastStepType: lastStepType,
-    _lastStepHasTools: lastStepHasTools,
-    _lastPlannerCalledAsk: lastPlannerCalledAsk
-  };
-
-  setBoundedCache(agentId, { mtimeMs: stat.mtimeMs, size: stat.size, parsed });
+  setBoundedCache(transcriptPath, { mtimeMs: stat.mtimeMs, size: stat.size, byteOffset: nextByteOffset, acc, parsed });
   return parsed;
 }
 
@@ -489,17 +560,21 @@ function getAgentsSnapshot(options = {}) {
   const allAgents = new Map();
   const childRoleMap = new Map();
 
-  if (fs.existsSync(brainDir)) {
+  let realBase = null;
+  try {
+    realBase = fs.realpathSync(brainDir);
+  } catch {}
+
+  if (realBase) {
     let entries = [];
     try {
-      entries = fs.readdirSync(brainDir, { withFileTypes: true });
+      entries = fs.readdirSync(realBase, { withFileTypes: true });
     } catch {}
 
     for (const entry of entries) {
       if (entry.isSymbolicLink() || !entry.isDirectory() || !UUID_RE.test(entry.name)) continue;
-      const tPath = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
-      if (!fs.existsSync(tPath)) continue;
-      const parsed = parseTranscript(entry.name, tPath, brainDir);
+      const tPath = path.join(realBase, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+      const parsed = parseTranscript(entry.name, tPath, realBase);
       if (!parsed) continue;
 
       const item = { ...parsed, subagents: [], runningSubagents: 0 };

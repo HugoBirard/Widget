@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const { fileURLToPath } = require('url');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, shell, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, globalShortcut, shell, session, powerMonitor } = require('electron');
 
 const POWERSHELL_EXE = path.join(
   process.env.SystemRoot || 'C:\\Windows',
@@ -96,7 +96,7 @@ const { getSystemStats } = require('../shared/system');
 const { getAgentsSnapshot, resolveAgentFolder } = require('../shared/agents');
 const { getRecapsDir, getRecapSnapshot, getRecapDocument, resolveRecapFile, markRecapOpened, setRecapReadState } = require('../shared/recaps');
 const { trackFeature } = require('../shared/telemetry');
-const { getMediaStatus, controlMedia } = require('../shared/media');
+const { getMediaStatus, controlMedia, shutdownMediaWorker } = require('../shared/media');
 const { WIDGET_META, createWidgetsModule } = require('../modules/widgets');
 const { createStickersModule } = require('../modules/stickers');
 const { createVisuelModule } = require('../modules/visuel');
@@ -127,6 +127,7 @@ if (!config.modules) {
 }
 let peekMode = false;
 let autoDetectedGame = null;
+let systemPaused = false;
 let mediaPlaying = false;
 let tray = null;
 let pinHelper = null;
@@ -136,7 +137,9 @@ let studioWin = null;
 let recapWin = null;
 let isRefreshingSurface = false;
 let surfaceRefreshTimer = null;
-let surfaceRefreshFollowup = null;
+let triggerFsWatcher = null;
+let triggerFallbackTimer = null;
+let triggerDebounceTimer = null;
 
 const PEEK_SHORTCUT = 'Alt+W';
 const STUDIO_SHORTCUT = 'Alt+S';
@@ -300,11 +303,13 @@ function refreshTransparentSurfaces() {
 }
 
 function scheduleSurfaceRefresh() {
-  if (process.platform !== 'win32') return;
+  if (process.platform !== 'win32' || isEffectiveGameMode() || systemPaused) return;
   clearTimeout(surfaceRefreshTimer);
-  clearTimeout(surfaceRefreshFollowup);
-  surfaceRefreshTimer = setTimeout(() => refreshTransparentSurfaces(), 16);
-  surfaceRefreshFollowup = setTimeout(() => refreshTransparentSurfaces(), 90);
+  surfaceRefreshTimer = setTimeout(() => {
+    if (!isEffectiveGameMode() && !systemPaused) {
+      refreshTransparentSurfaces();
+    }
+  }, 60);
 }
 
 function getAppIconPath() {
@@ -406,7 +411,8 @@ function createDesktopSurfaceWindow({ id, title, bounds, minW, minH, query, clic
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      spellcheck: false
     }
   };
 
@@ -553,8 +559,8 @@ const autoGameWatcher = createAutoGameModeWatcher({
   }
 });
 
-function getClientState() {
-  return {
+function getClientState({ includeStudioData = false } = {}) {
+  const base = {
     ...config,
     modules: {
       widgets: config.modules?.widgets !== false,
@@ -562,17 +568,25 @@ function getClientState() {
     },
     autoDetectedGame,
     effectiveGameMode: isEffectiveGameMode(),
+    systemPaused,
     mediaPlaying,
     builtinProfiles: BUILTIN_PROFILES,
     visualMode: visuelModule.getMode(),
     visualAvailable: visuelModule.isAvailable(),
     stickers: stickersModule.resolveUrls(config.stickers),
-    stickerLibrary: stickersModule.listLibrary(),
     stickerLibraryDir: stickersModule.libraryDir,
-    stickerCatalogMeta: stickersModule.getCatalogMeta(),
     peekMode,
     peekShortcut: PEEK_SHORTCUT
   };
+  if (includeStudioData) {
+    base.stickerLibrary = stickersModule.listLibrary();
+    base.stickerCatalogMeta = stickersModule.getCatalogMeta();
+  }
+  return base;
+}
+
+function isStudioSender(event) {
+  return Boolean(studioWin && !studioWin.isDestroyed() && event?.sender === studioWin.webContents);
 }
 
 // =============================================================================
@@ -630,7 +644,8 @@ function openStudioWindow(tab = 'stickers') {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      spellcheck: false
     }
   });
 
@@ -693,7 +708,8 @@ function openRecapReaderWindow(fileName = null) {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      spellcheck: false
     }
   });
 
@@ -716,7 +732,11 @@ function broadcastConfig() {
   widgetsModule.broadcast(payload);
   stickersModule.broadcast(payload);
   if (studioWin && !studioWin.isDestroyed()) {
-    studioWin.webContents.send('config-updated', payload);
+    studioWin.webContents.send('config-updated', {
+      ...payload,
+      stickerLibrary: stickersModule.listLibrary(),
+      stickerCatalogMeta: stickersModule.getCatalogMeta()
+    });
   }
   if (recapWin && !recapWin.isDestroyed()) {
     recapWin.webContents.send('config-updated', payload);
@@ -966,9 +986,9 @@ function handleTrusted(channel, handler) {
   });
 }
 
-handleTrusted('get-config', () => getClientState());
+handleTrusted('get-config', (event) => getClientState({ includeStudioData: isStudioSender(event) }));
 
-handleTrusted('update-config', (_event, patch) => {
+handleTrusted('update-config', (event, patch) => {
   config = applyConfigPatch(config, patch);
   // Auto-enable widgets module if user explicitly turns on any individual widget
   if (patch.widgets && Object.values(patch.widgets).some((w) => w && w.enabled === true)) {
@@ -986,12 +1006,13 @@ handleTrusted('update-config', (_event, patch) => {
     broadcastConfig();
     rebuildTrayMenu();
   }
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('toggle-module', (_event, { name, enabled } = {}) => {
+handleTrusted('toggle-module', (event, { name, enabled } = {}) => {
   trackFeature(`module.toggle.${String(name || 'unknown')}`, { config });
-  return toggleModule(name, enabled);
+  const res = toggleModule(name, enabled);
+  return isStudioSender(event) ? { ...getClientState({ includeStudioData: true }), visualMode: res.visualMode } : res;
 });
 
 handleTrusted('open-external', (_event, targetUrl) => {
@@ -1005,21 +1026,21 @@ handleTrusted('open-external', (_event, targetUrl) => {
   return false;
 });
 
-handleTrusted('toggle-edit-mode', () => {
+handleTrusted('toggle-edit-mode', (event) => {
   trackFeature('mode.edit_toggle', { config });
   setEditMode(config.locked);
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('toggle-peek-mode', () => {
+handleTrusted('toggle-peek-mode', (event) => {
   trackFeature('mode.peek_toggle', { config });
   togglePeekMode();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('reset-positions', () => {
+handleTrusted('reset-positions', (event) => {
   resetPositions();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
 const dragSessions = new Map();
@@ -1159,82 +1180,84 @@ handleTrusted('open-studio', (_event, tab = 'style') => {
 
 handleTrusted('pick-sticker-image', () => stickersModule.pickImage());
 
-handleTrusted('list-sticker-library', () => stickersModule.listLibrary());
+handleTrusted('list-sticker-library', () => stickersModule.listLibrary(true));
 
-handleTrusted('add-library-sticker', (_event, fileName) => {
+handleTrusted('get-catalog-meta', () => stickersModule.getCatalogMeta());
+
+handleTrusted('add-library-sticker', (event, fileName) => {
   stickersModule.importFromLibrary(fileName);
   syncWindows();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
 handleTrusted('query-sticker-catalog', async (_event, params) => stickersModule.queryCatalog(params || {}));
 
-handleTrusted('add-catalog-sticker', async (_event, itemId) => {
+handleTrusted('add-catalog-sticker', async (event, itemId) => {
   trackFeature('studio.sticker_add', { config });
   await stickersModule.importFromCatalog(itemId);
   syncWindows();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
 handleTrusted('open-sticker-folder', () => stickersModule.openLibraryFolder());
 
-handleTrusted('add-sticker', (_event, sticker) => {
+handleTrusted('add-sticker', (event, sticker) => {
   trackFeature('studio.sticker_add', { config });
   stickersModule.add(sticker);
   syncWindows();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('update-sticker', (_event, { id, patch }) => {
+handleTrusted('update-sticker', (event, { id, patch }) => {
   stickersModule.update(id, patch);
-  const payload = getClientState();
+  const slimPayload = getClientState();
   if (patch && Object.prototype.hasOwnProperty.call(patch, 'enabled')) {
     syncWindows();
-    return getClientState();
+    return getClientState({ includeStudioData: isStudioSender(event) });
   }
-  stickersModule.sendToSticker(id, payload);
+  stickersModule.sendToSticker(id, slimPayload);
   // Only notify Studio if the update came from a desktop sticker (e.g. mouse-wheel rotation)
-  if (studioWin && !studioWin.isDestroyed() && _event.sender !== studioWin.webContents) {
-    studioWin.webContents.send('config-updated', payload);
+  if (studioWin && !studioWin.isDestroyed() && event.sender !== studioWin.webContents) {
+    studioWin.webContents.send('config-updated', getClientState({ includeStudioData: true }));
   }
-  return payload;
+  return isStudioSender(event) ? getClientState({ includeStudioData: true }) : slimPayload;
 });
 
-handleTrusted('upscale-sticker', async (_event, id) => {
+handleTrusted('upscale-sticker', async (event, id) => {
   await stickersModule.upscale(id);
-  const payload = getClientState();
-  stickersModule.sendToSticker(id, payload);
-  return payload;
+  const slimPayload = getClientState();
+  stickersModule.sendToSticker(id, slimPayload);
+  return isStudioSender(event) ? getClientState({ includeStudioData: true }) : slimPayload;
 });
 
-handleTrusted('delete-sticker', (_event, id) => {
+handleTrusted('delete-sticker', (event, id) => {
   stickersModule.remove(id);
   syncWindows();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('duplicate-sticker', (_event, id) => {
+handleTrusted('duplicate-sticker', (event, id) => {
   stickersModule.duplicate(id);
   syncWindows();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('reorder-sticker', (_event, { id, dir }) => {
+handleTrusted('reorder-sticker', (event, { id, dir }) => {
   stickersModule.reorder(id, dir);
   syncWindows();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('switch-sticker-group', (_event, groupIndex) => {
+handleTrusted('switch-sticker-group', (event, groupIndex) => {
   stickersModule.switchGroup(groupIndex);
   syncWindows();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('rename-sticker-group', (_event, { groupIndex, name }) => {
+handleTrusted('rename-sticker-group', (event, { groupIndex, name }) => {
   stickersModule.renameGroup(groupIndex, name);
   broadcastConfig();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
 handleTrusted('list-bomb-wallpapers', () => stickerBomb.listWallpapers());
@@ -1255,7 +1278,7 @@ handleTrusted('open-bomb-folder', () => {
   return { ok: true };
 });
 
-handleTrusted('save-profile', (_event, name) => {
+handleTrusted('save-profile', (event, name) => {
   const cleanName = String(name || '').trim() || `Profil ${(config.profiles || []).length + 1}`;
   const snap = {
     id: `prof-${Date.now()}`,
@@ -1268,10 +1291,10 @@ handleTrusted('save-profile', (_event, name) => {
   config.profiles = [...(config.profiles || []), snap];
   saveConfig(config);
   broadcastConfig();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('apply-profile', (_event, profileId) => {
+handleTrusted('apply-profile', (event, profileId) => {
   trackFeature('studio.profile_apply', { config });
   const builtin = BUILTIN_PROFILES.find((p) => p.id === profileId);
   if (builtin) {
@@ -1284,7 +1307,7 @@ handleTrusted('apply-profile', (_event, profileId) => {
     }
     saveConfig(config);
     syncWindows();
-    return getClientState();
+    return getClientState({ includeStudioData: isStudioSender(event) });
   }
   const custom = (config.profiles || []).find((p) => p.id === profileId);
   if (custom) {
@@ -1295,33 +1318,33 @@ handleTrusted('apply-profile', (_event, profileId) => {
     saveConfig(config);
     syncWindows();
   }
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
-handleTrusted('delete-profile', (_event, profileId) => {
+handleTrusted('delete-profile', (event, profileId) => {
   config.profiles = (config.profiles || []).filter((p) => p.id !== profileId);
   saveConfig(config);
   broadcastConfig();
-  return getClientState();
+  return getClientState({ includeStudioData: isStudioSender(event) });
 });
 
 handleTrusted('get-stocks', async (_event, { symbols, force } = {}) => {
-  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return [];
+  if (systemPaused || isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return [];
   return getQuotes(symbols || config.stocks, Boolean(force));
 });
 
 handleTrusted('get-weather', async (_event, { city, force } = {}) => {
-  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
+  if (systemPaused || isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getWeather(city || config.city, Boolean(force));
 });
 
 handleTrusted('get-system', () => {
-  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
+  if (systemPaused || isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getSystemStats();
 });
 
 handleTrusted('get-agents', (_event, opts = {}) => {
-  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
+  if (systemPaused || isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   const disp = config.display?.agents || {};
   return getAgentsSnapshot(pickSafeAgentOptions(disp, opts || {}));
 });
@@ -1334,7 +1357,7 @@ handleTrusted('open-agent-folder', (_event, agentId) => {
 });
 
 handleTrusted('get-recaps', () => {
-  if (isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
+  if (systemPaused || isEffectiveGameMode() || !widgetsModule.isModuleEnabled()) return null;
   return getRecapSnapshot(config.recapState);
 });
 
@@ -1382,7 +1405,7 @@ handleTrusted('toggle-recap-read', (_event, { fileName = null, isRead } = {}) =>
 });
 
 handleTrusted('get-media', async (_event, { force } = {}) => {
-  if (isEffectiveGameMode()) return null;
+  if (systemPaused || isEffectiveGameMode()) return null;
   const info = await getMediaStatus(Boolean(force));
   if (info && Boolean(info.playing) !== mediaPlaying) {
     mediaPlaying = Boolean(info.playing);
@@ -1421,35 +1444,67 @@ if (process.platform === 'linux') {
 const editTriggerPath   = path.join(os.tmpdir(), 'adwaita-widgets-edit.trigger');
 const studioTriggerPath = path.join(os.tmpdir(), 'adwaita-widgets-studio.trigger');
 const moduleTriggerPath = path.join(os.tmpdir(), 'adwaita-widgets-module.trigger');
+const TRIGGER_FILENAMES = new Set([
+  path.basename(editTriggerPath).toLowerCase(),
+  path.basename(studioTriggerPath).toLowerCase(),
+  path.basename(moduleTriggerPath).toLowerCase()
+]);
+
+function checkExternalTriggers() {
+  if (systemPaused) return;
+  try {
+    const editRaw = readTriggerFileSafe(editTriggerPath, 256);
+    if (editRaw !== null) {
+      try { fs.unlinkSync(editTriggerPath); } catch {}
+      setEditMode(config.locked);
+    }
+    const studioRaw = readTriggerFileSafe(studioTriggerPath, 256);
+    if (studioRaw !== null) {
+      try { fs.unlinkSync(studioTriggerPath); } catch {}
+      const tab = sanitizeStudioTab(studioRaw, 'style');
+      openStudioWindow(tab);
+    }
+    const modRaw = readTriggerFileSafe(moduleTriggerPath, 256);
+    if (modRaw !== null) {
+      try { fs.unlinkSync(moduleTriggerPath); } catch {}
+      const [modName, flag] = modRaw.trim().toLowerCase().split(':');
+      const explicit = flag === 'on' ? true : (flag === 'off' ? false : undefined);
+      if (modName === 'widgets' || modName === 'stickers' || modName === 'visuel') {
+        toggleModule(modName, explicit);
+      }
+    }
+  } catch {}
+}
+
+function startTriggerFallbackPolling() {
+  if (triggerFallbackTimer) return;
+  triggerFallbackTimer = setInterval(checkExternalTriggers, 2500);
+}
 
 function startExternalTriggerWatcher() {
   for (const p of [editTriggerPath, studioTriggerPath, moduleTriggerPath]) {
     try { if (isRegularFile(p)) fs.unlinkSync(p); } catch {}
   }
-  setInterval(() => {
-    try {
-      const editRaw = readTriggerFileSafe(editTriggerPath, 256);
-      if (editRaw !== null) {
-        try { fs.unlinkSync(editTriggerPath); } catch {}
-        setEditMode(config.locked);
-      }
-      const studioRaw = readTriggerFileSafe(studioTriggerPath, 256);
-      if (studioRaw !== null) {
-        try { fs.unlinkSync(studioTriggerPath); } catch {}
-        const tab = sanitizeStudioTab(studioRaw, 'style');
-        openStudioWindow(tab);
-      }
-      const modRaw = readTriggerFileSafe(moduleTriggerPath, 256);
-      if (modRaw !== null) {
-        try { fs.unlinkSync(moduleTriggerPath); } catch {}
-        const [modName, flag] = modRaw.trim().toLowerCase().split(':');
-        const explicit = flag === 'on' ? true : (flag === 'off' ? false : undefined);
-        if (modName === 'widgets' || modName === 'stickers' || modName === 'visuel') {
-          toggleModule(modName, explicit);
+  try {
+    triggerFsWatcher = fs.watch(os.tmpdir(), (_eventType, fileName) => {
+      if (systemPaused) return;
+      if (fileName) {
+        const low = String(fileName).toLowerCase();
+        if (!low.startsWith('adwaita-widgets-') || !low.endsWith('.trigger') || !TRIGGER_FILENAMES.has(low)) {
+          return;
         }
       }
-    } catch {}
-  }, 350);
+      clearTimeout(triggerDebounceTimer);
+      triggerDebounceTimer = setTimeout(checkExternalTriggers, 40);
+    });
+    triggerFsWatcher.on('error', () => {
+      try { triggerFsWatcher.close(); } catch {}
+      triggerFsWatcher = null;
+      startTriggerFallbackPolling();
+    });
+  } catch {
+    startTriggerFallbackPolling();
+  }
 }
 
 app.on('web-contents-created', (_event, contents) => {
@@ -1474,9 +1529,24 @@ app.whenReady().then(() => {
   startExternalTriggerWatcher();
   autoGameWatcher.start();
 
+  const setSystemPaused = (paused) => {
+    const next = Boolean(paused);
+    if (systemPaused === next) return;
+    systemPaused = next;
+    autoGameWatcher.setPaused(next);
+    broadcastConfig();
+    if (!next) {
+      checkExternalTriggers();
+    }
+  };
+  powerMonitor.on('lock-screen', () => setSystemPaused(true));
+  powerMonitor.on('suspend', () => setSystemPaused(true));
+  powerMonitor.on('unlock-screen', () => setSystemPaused(false));
+  powerMonitor.on('resume', () => setSystemPaused(false));
+
   // Lightweight reactive-sticker media sync (only polls when a reactive sticker is visible)
   setInterval(async () => {
-    if (isEffectiveGameMode()) return;
+    if (systemPaused || isEffectiveGameMode()) return;
     const hasReactive = stickersModule.isModuleEnabled() && (config.stickers || []).some((s) => s.enabled !== false && s.reactive);
     if (!hasReactive) return;
     const info = await getMediaStatus(false);
@@ -1509,8 +1579,21 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  shutdownMediaWorker();
+});
+
 app.on('will-quit', () => {
   autoGameWatcher.stop();
+  shutdownMediaWorker();
+  if (triggerFsWatcher) {
+    try { triggerFsWatcher.close(); } catch {}
+    triggerFsWatcher = null;
+  }
+  if (triggerFallbackTimer) {
+    clearInterval(triggerFallbackTimer);
+    triggerFallbackTimer = null;
+  }
   globalShortcut.unregisterAll();
   if (pinHelper && pinHelper.stdin && !pinHelper.stdin.destroyed) {
     try { pinHelper.stdin.write('exit\n'); } catch {}
