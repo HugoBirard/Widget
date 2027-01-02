@@ -165,15 +165,19 @@ const DEFAULT_CONFIG = {
   ]
 };
 
+const FORBIDDEN_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function deepMerge(target, source) {
   const result = { ...target };
   if (!source || typeof source !== 'object') return result;
   for (const key of Object.keys(source)) {
+    if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
     const val = source[key];
     if (
       val &&
       typeof val === 'object' &&
       !Array.isArray(val) &&
+      Object.prototype.hasOwnProperty.call(target, key) &&
       target[key] &&
       typeof target[key] === 'object' &&
       !Array.isArray(target[key])

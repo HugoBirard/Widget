@@ -2,6 +2,7 @@
 // Sources: Inkipedia (cdn.wikimg.net, PNG) + 7TV Street Art / Graffiti / Skate / Spray (cdn.7tv.app, WebP)
 const fs = require('fs');
 const path = require('path');
+const { isAllowedStickerUrl } = require('../src/shared/sticker-catalog');
 
 const CATALOG_PATH = path.join(__dirname, '..', 'src', 'shared', 'sticker-catalog.json');
 const UA = { 'User-Agent': 'HyprAdwaitaWidgets/1.0' };
@@ -68,7 +69,7 @@ async function fetchSplatoon3Stickers() {
     const j = await r.json();
     const list = j.query?.allimages || [];
     for (const img of list) {
-      if (!img.url || !/\.png$/i.test(img.name)) continue;
+      if (!img.url || !isAllowedStickerUrl(img.url) || !/\.png$/i.test(img.name)) continue;
       if (img.size && img.size < 800) continue;
       const lic = classifySplatoonLicense(img.name);
       const frName = cleanTitleFr(img.name, 'splatoon');
@@ -103,7 +104,7 @@ async function resolveWikiImageUrls(apiBase, titles) {
       const pages = Object.values(j.query?.pages || {});
       for (const pg of pages) {
         const info = pg.imageinfo?.[0];
-        if (!info || !info.url) continue;
+        if (!info || !info.url || !isAllowedStickerUrl(info.url)) continue;
         if (!/^image\/(png|webp|gif)$/i.test(info.mime || '')) continue;
         if ((info.width || 0) < 48 || (info.height || 0) < 48) continue;
         results.push({ title: pg.title, url: info.url, w: info.width, h: info.height });
@@ -182,13 +183,16 @@ async function fetch7tvStreetArt() {
         const webps = new Set((em.host?.files || []).filter((f) => f.format === 'WEBP').map((f) => f.name));
         const full = ['4x.webp', '3x.webp', '2x.webp', '1x.webp'].find((f) => webps.has(f)) || '3x.webp';
         const thumb = ['2x.webp', '3x.webp', '1x.webp'].find((f) => webps.has(f)) || '2x.webp';
+        const fullUrl = `${base}/${full}`;
+        const thumbUrl = `${base}/${thumb}`;
+        if (!isAllowedStickerUrl(fullUrl) || !isAllowedStickerUrl(thumbUrl)) continue;
         out.push({
           id: `sa-7tv-${em.id}`,
           n: String(em.name || 'Street Tag').trim(),
           s: 'streetart',
           l: lic,
-          u: `${base}/${full}`,
-          th: `${base}/${thumb}`,
+          u: fullUrl,
+          th: thumbUrl,
           a: Boolean(em.animated),
           px: false,
           t: `street art streetart graffiti tag urbain bombe spray skate punk neon ${q} ${String(em.name || '').toLowerCase()}`
@@ -221,8 +225,8 @@ async function fetch7tvStreetArt() {
   const streetArtItems = [...inkGrafItems, ...tvStreetItems];
 
   const seenUrl = new Set(baseItems.map((it) => it.u));
-  const cleanSplatoon = splatoonItems.filter((it) => !seenUrl.has(it.u) && (seenUrl.add(it.u), true));
-  const cleanStreetArt = streetArtItems.filter((it) => !seenUrl.has(it.u) && (seenUrl.add(it.u), true));
+  const cleanSplatoon = splatoonItems.filter((it) => isAllowedStickerUrl(it.u) && !seenUrl.has(it.u) && (seenUrl.add(it.u), true));
+  const cleanStreetArt = streetArtItems.filter((it) => isAllowedStickerUrl(it.u) && !seenUrl.has(it.u) && (seenUrl.add(it.u), true));
 
   const nextItems = [...baseItems, ...cleanSplatoon, ...cleanStreetArt];
   const nextStyles = [

@@ -11,13 +11,79 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
-const { isAllowedStickerUrl } = require('./sticker-catalog');
+const { STICKERS_DIR } = require('./config');
+const { isAllowedStickerUrl, hasValidImageMagicBytes, fetchAllowedStickerImage } = require('./sticker-catalog');
+
+const POWERSHELL_EXE = path.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe'
+);
 
 const WALLPAPERS_ROOT = path.join(os.homedir(), 'Pictures', 'Sticker-Wallpapers');
 const FAVORITES_DIR = path.join(WALLPAPERS_ROOT, 'Mes-Fonds');
 const CACHE_DIR = path.join(WALLPAPERS_ROOT, '.cache');
 const HTML_DIR = path.join(WALLPAPERS_ROOT, '.html');
-const APPLY_PS1 = path.join(WALLPAPERS_ROOT, 'Apply-Wallpaper.ps1');
+const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
+
+const ALLOWED_WALLPAPER_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const IMAGE_MIME_BY_EXT = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml'
+};
+
+function resolveContainedFile(baseDir, candidatePath, allowedExts = null) {
+  if (!baseDir || !candidatePath || typeof candidatePath !== 'string' || candidatePath.includes('\0')) {
+    return null;
+  }
+  try {
+    if (!fs.existsSync(baseDir) || !fs.existsSync(candidatePath)) return null;
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(candidatePath);
+    const rel = path.relative(realBase, realTarget);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      return null;
+    }
+    const stat = fs.statSync(realTarget);
+    if (!stat.isFile()) return null;
+    if (allowedExts && !allowedExts.has(path.extname(realTarget).toLowerCase())) {
+      return null;
+    }
+    return realTarget;
+  } catch {
+    return null;
+  }
+}
+
+function fileToDataUri(filePath) {
+  try {
+    const ext = path.extname(filePath).toLowerCase();
+    const mime = IMAGE_MIME_BY_EXT[ext];
+    if (!mime) return null;
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 16 || stat.size > 10 * 1024 * 1024) return null;
+    const buf = fs.readFileSync(filePath);
+    if (ext !== '.svg' && !hasValidImageMagicBytes(buf)) return null;
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+function escapeHtmlAttr(val) {
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 const EDGE_CANDIDATES = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -64,70 +130,106 @@ function listWallpapers() {
 
 function applyWallpaperFile(fileNameOrPath) {
   return new Promise((resolve) => {
-    const safePath = path.isAbsolute(fileNameOrPath)
-      ? fileNameOrPath
-      : path.join(FAVORITES_DIR, path.basename(String(fileNameOrPath || '')));
-    if (!fs.existsSync(safePath)) {
-      return resolve({ ok: false, error: 'Image introuvable' });
+    ensureDirs();
+    if (!fileNameOrPath || typeof fileNameOrPath !== 'string' || fileNameOrPath.includes('\0')) {
+      return resolve({ ok: false, error: 'Chemin invalide' });
+    }
+    const candidate = path.isAbsolute(fileNameOrPath)
+      ? path.resolve(fileNameOrPath)
+      : path.resolve(FAVORITES_DIR, fileNameOrPath);
+    const safePath = resolveContainedFile(FAVORITES_DIR, candidate, ALLOWED_WALLPAPER_EXTS);
+    if (!safePath) {
+      return resolve({ ok: false, error: 'Image introuvable ou hors dossier autorisé' });
     }
     if (process.platform !== 'win32') {
       return resolve({ ok: true, path: safePath, note: 'Sauvegardé (application manuelle sur cet OS)' });
     }
 
-    const psArgs = fs.existsSync(APPLY_PS1)
-      ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', APPLY_PS1, '-WallpaperPath', safePath]
-      : [
-          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command',
-          `Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' WallpaperStyle '10'; Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' TileWallpaper '0'; Add-Type 'using System;using System.Runtime.InteropServices;public class Wp{[DllImport("user32.dll",CharSet=CharSet.Auto)]public static extern int SystemParametersInfo(int a,int b,string c,int d);}'; [Wp]::SystemParametersInfo(20,0,$args[0],3)|Out-Null`,
-          safePath
-        ];
+    const psArgs = [
+      '-NoProfile',
+      '-ExecutionPolicy', 'Bypass',
+      '-WindowStyle', 'Hidden',
+      '-Command',
+      `Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' WallpaperStyle '10'; Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' TileWallpaper '0'; Add-Type 'using System;using System.Runtime.InteropServices;public class Wp{[DllImport("user32.dll",CharSet=CharSet.Auto)]public static extern int SystemParametersInfo(int a,int b,string c,int d);}'; [Wp]::SystemParametersInfo(20,0,$env:ADWAITA_WALLPAPER_PATH,3)|Out-Null`
+    ];
 
-    execFile('powershell.exe', psArgs, { windowsHide: true, timeout: 12000 }, (err) => {
-      if (err) return resolve({ ok: false, error: err.message });
-      resolve({ ok: true, path: safePath });
-    });
+    execFile(
+      POWERSHELL_EXE,
+      psArgs,
+      { windowsHide: true, timeout: 12000, env: { ...process.env, ADWAITA_WALLPAPER_PATH: safePath } },
+      (err) => {
+        if (err) return resolve({ ok: false, error: err.message });
+        resolve({ ok: true, path: safePath });
+      }
+    );
   });
 }
 
 async function resolveStickerToLocalUri(entry, stickersDir) {
-  // 1. Local file path (already on disk)
-  if (entry.localPath && fs.existsSync(entry.localPath)) {
-    return pathToFileURL(entry.localPath).href;
+  if (!entry || typeof entry !== 'object') return null;
+  const allowedLocalDirs = [stickersDir, STICKERS_DIR, STICKER_LIBRARY_DIR, CACHE_DIR].filter(Boolean);
+  const allowedLocalExts = new Set(Object.keys(IMAGE_MIME_BY_EXT));
+
+  const tryContainedLocal = (rawPath) => {
+    if (!rawPath || typeof rawPath !== 'string' || rawPath.includes('\0')) return null;
+    for (const baseDir of allowedLocalDirs) {
+      const candidate = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
+      const contained = resolveContainedFile(baseDir, candidate, allowedLocalExts);
+      if (contained) return fileToDataUri(contained);
+    }
+    return null;
+  };
+
+  // 1. Local file path (strictly contained in STICKERS_DIR, STICKER_LIBRARY_DIR, or CACHE_DIR)
+  // Raw file:// srcUrl is explicitly rejected.
+  if (entry.localPath) {
+    const dataUri = tryContainedLocal(entry.localPath);
+    if (dataUri) return dataUri;
   }
-  if (entry.srcUrl && entry.srcUrl.startsWith('file://')) {
-    return entry.srcUrl;
-  }
-  if (entry.value && !entry.value.startsWith('http') && !entry.value.startsWith('data:') && stickersDir) {
-    const candidate = path.isAbsolute(entry.value) ? entry.value : path.join(stickersDir, entry.value);
-    if (fs.existsSync(candidate)) return pathToFileURL(candidate).href;
+  if (
+    entry.value &&
+    typeof entry.value === 'string' &&
+    !entry.value.startsWith('http') &&
+    !entry.value.startsWith('data:') &&
+    !entry.value.startsWith('file:')
+  ) {
+    const dataUri = tryContainedLocal(entry.value);
+    if (dataUri) return dataUri;
   }
 
-  // 2. Remote HTTPS URL (catalog) -> cache locally
+  // 2. Remote HTTPS URL (catalog) -> cache locally & embed as data URI
   const rawUrl = String(entry.url || entry.u || '').trim();
   if (!rawUrl || !isAllowedStickerUrl(rawUrl)) return null;
   const downloadUrl = /cdn\.shopify\.com/i.test(rawUrl)
     ? rawUrl.replace(/([?&])width=\d+/i, '$1width=520')
     : rawUrl;
+  if (!isAllowedStickerUrl(downloadUrl)) return null;
 
   const ext = /\.webp(\?|$)/i.test(downloadUrl) ? '.webp' : '.png';
   const hash = crypto.createHash('sha1').update(downloadUrl).digest('hex').slice(0, 16);
   const dest = path.join(CACHE_DIR, `${hash}${ext}`);
 
-  if (fs.existsSync(dest) && fs.statSync(dest).size > 1500) {
-    return pathToFileURL(dest).href;
+  const cachedPath = resolveContainedFile(CACHE_DIR, dest, allowedLocalExts);
+  if (cachedPath && fs.statSync(cachedPath).size > 1500) {
+    const dataUri = fileToDataUri(cachedPath);
+    if (dataUri) return dataUri;
   }
+
+  const buf = await fetchAllowedStickerImage(downloadUrl, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
+      Accept: 'image/png,image/webp,image/*;q=0.8'
+    },
+    minBytes: 1500,
+    maxBytes: 10 * 1024 * 1024,
+    timeoutMs: 10000
+  });
+  if (!buf) return null;
   try {
-    const res = await fetch(downloadUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
-        Accept: 'image/png,image/webp,image/*;q=0.8'
-      }
-    });
-    if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 1500 || buf.length > 10 * 1024 * 1024) return null;
+    ensureDirs();
     fs.writeFileSync(dest, buf);
-    return pathToFileURL(dest).href;
+    const mime = IMAGE_MIME_BY_EXT[ext] || 'image/png';
+    return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
     return null;
   }
@@ -211,7 +313,7 @@ async function generateStickerBomb(options = {}, stickersDir = null) {
     return { ok: false, error: 'Edge/Chrome introuvable pour le rendu HD.' };
   }
 
-  const rawItems = Array.isArray(options.items) ? options.items : [];
+  const rawItems = Array.isArray(options.items) ? options.items.slice(0, 500) : [];
   if (rawItems.length === 0) {
     return { ok: false, error: 'Sélectionne au moins 1 sticker avant de générer.' };
   }
@@ -230,8 +332,8 @@ async function generateStickerBomb(options = {}, stickersDir = null) {
     return { ok: false, error: 'Aucun sticker valide n’a pu être chargé.' };
   }
 
-  const width = Number(options.width) || 2560;
-  const height = Number(options.height) || 1600;
+  const width = Math.max(640, Math.min(7680, Math.round(Number(options.width) || 2560)));
+  const height = Math.max(640, Math.min(7680, Math.round(Number(options.height) || 1600)));
   const density = ['normal', 'dense', 'ultra'].includes(options.density) ? options.density : 'dense';
   const colorMode = ['natural', 'vivid', 'neon'].includes(options.colorMode) ? options.colorMode : 'vivid';
   const whiteRim = options.whiteRim !== false;
@@ -252,13 +354,13 @@ async function generateStickerBomb(options = {}, stickersDir = null) {
     .map((p) => {
       const left = (p.cx - p.size / 2).toFixed(1);
       const top = (p.cy - p.size / 2).toFixed(1);
-      return `<img class="st l${p.layer}" src="${p.uri}" style="left:${left}px;top:${top}px;width:${p.size}px;height:${p.size}px;transform:rotate(${p.rot.toFixed(1)}deg);" />`;
+      return `<img class="st l${p.layer}" src="${escapeHtmlAttr(p.uri)}" style="left:${left}px;top:${top}px;width:${p.size}px;height:${p.size}px;transform:rotate(${p.rot.toFixed(1)}deg);" />`;
     })
     .join('');
 
   const html = `<!DOCTYPE html>
 <html lang="fr">
-<head><meta charset="utf-8"><style>
+<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none';"><style>
 * { margin:0; padding:0; box-sizing:border-box; }
 html, body { width:${width}px; height:${height}px; overflow:hidden; background:linear-gradient(135deg,#ff4655 0%,#ffb703 35%,#00f5d4 70%,#8338ec 100%); }
 #stage { position:relative; width:${width}px; height:${height}px; overflow:hidden; filter:${colorFilters[colorMode]}; }
@@ -285,8 +387,6 @@ html, body { width:${width}px; height:${height}px; overflow:hidden; background:l
       browserExe,
       [
         '--headless=new',
-        '--disable-gpu-sandbox',
-        '--allow-file-access-from-files',
         '--hide-scrollbars',
         `--window-size=${width},${height}`,
         '--force-device-scale-factor=1',
@@ -331,5 +431,6 @@ module.exports = {
   FAVORITES_DIR,
   listWallpapers,
   applyWallpaperFile,
+  resolveStickerToLocalUri,
   generateStickerBomb
 };

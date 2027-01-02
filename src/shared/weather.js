@@ -1,6 +1,16 @@
 // Zero-API-key live weather via Open-Meteo (geocoding + current + 5-day forecast)
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 200;
 const weatherCache = new Map();
+
+function setWeatherCache(key, value) {
+  if (weatherCache.has(key)) weatherCache.delete(key);
+  weatherCache.set(key, value);
+  while (weatherCache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = weatherCache.keys().next().value;
+    weatherCache.delete(oldestKey);
+  }
+}
 
 const WMO_LABELS = {
   0: { label: 'Ciel dégagé', icon: '☀️' },
@@ -48,9 +58,14 @@ async function getWeather(city = 'Paris', forceRefresh = false) {
     const geoData = await geoRes.json();
     const loc = geoData?.results?.[0];
     if (!loc) throw new Error(`Ville introuvable: ${city}`);
+    const lat = Number(loc.latitude);
+    const lon = Number(loc.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      throw new Error('Coordonnées invalides');
+    }
 
     const wxUrl =
-      `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}` +
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,relative_humidity_2m` +
       `&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`;
 
@@ -92,7 +107,7 @@ async function getWeather(city = 'Paris', forceRefresh = false) {
       error: null
     };
 
-    weatherCache.set(key, result);
+    setWeatherCache(key, result);
     return result;
   } catch (err) {
     if (cached) return { ...cached, stale: true };

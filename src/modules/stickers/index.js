@@ -10,13 +10,75 @@ const os = require('os');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { dialog, screen, shell } = require('electron');
-const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta, isAllowedStickerUrl } = require('../../shared/sticker-catalog');
+const { resolveCatalogItemAsync, queryCatalogAsync, getCatalogMeta, isAllowedStickerUrl, fetchAllowedStickerImage } = require('../../shared/sticker-catalog');
 const { ensureStickerGroups } = require('../../shared/config');
 
+const POWERSHELL_EXE = path.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe'
+);
 const STICKER_LIBRARY_DIR = path.join(os.homedir(), 'Pictures', 'Stickers');
 const IMAGE_EXTS = new Set(['.png', '.gif', '.webp', '.svg', '.jpg', '.jpeg', '.apng']);
 const STATIC_UPSCALE_EXTS = new Set(['.png', '.jpg', '.jpeg']);
 const UPSCALE_SCRIPT = path.join(__dirname, '..', 'electron', 'upscale-sticker.ps1');
+const MAX_LOCAL_STICKER_BYTES = 10 * 1024 * 1024;
+const ALLOWED_STICKER_KINDS = new Set(['builtin', 'image', 'text']);
+const ALLOWED_CROP_SHAPES = new Set(['free', 'rounded', 'circle', 'hex']);
+const ALLOWED_SHARPNESS = new Set(['auto', 'hd', 'pixel']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+
+function clampNum(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function clampOpacity(val, fallback = 0.96) {
+  return clampNum(val, 0, 1, fallback);
+}
+
+function isContainedPath(baseDir, targetPath) {
+  const base = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
+  const target = process.platform === 'win32' ? targetPath.toLowerCase() : targetPath;
+  const rel = path.relative(base, target);
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function resolveContainedFile(baseDir, rawPath) {
+  if (!baseDir || !rawPath || typeof rawPath !== 'string' || rawPath.includes('\0')) return null;
+  const candidate = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
+  try {
+    if (!fs.existsSync(baseDir)) return null;
+    const lst = fs.lstatSync(candidate);
+    if (lst.isSymbolicLink() || !lst.isFile()) return null;
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(candidate);
+    if (!isContainedPath(realBase, realTarget)) return null;
+    if (!fs.statSync(realTarget).isFile()) return null;
+    return realTarget;
+  } catch {
+    return null;
+  }
+}
+
+function isValidImageStickerValue(rawVal, stickersDir) {
+  const val = String(rawVal || '').trim();
+  if (!val || val.includes('\0')) return false;
+  if (/^file:/i.test(val)) return false;
+  if (/^https?:\/\//i.test(val)) return isAllowedStickerUrl(val);
+  if (/^data:image\//i.test(val)) return true;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(val)) return false;
+  if (val.includes('..') || val.includes('/') || val.includes('\\')) return false;
+  const ext = path.extname(val).toLowerCase();
+  if (!IMAGE_EXTS.has(ext)) return false;
+  if (stickersDir) {
+    return Boolean(resolveContainedFile(stickersDir, val));
+  }
+  return true;
+}
 
 function upscaleStaticImage(inputPath, outputPath = inputPath, targetMin = 960) {
   return new Promise((resolve) => {
@@ -26,7 +88,7 @@ function upscaleStaticImage(inputPath, outputPath = inputPath, targetMin = 960) 
     const ext = path.extname(inputPath).toLowerCase();
     if (!STATIC_UPSCALE_EXTS.has(ext)) return resolve({ ok: false, skipped: true });
     execFile(
-      'powershell.exe',
+      POWERSHELL_EXE,
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', UPSCALE_SCRIPT, '-InputPath', inputPath, '-OutputPath', outputPath, '-TargetMin', String(targetMin)],
       { windowsHide: true, timeout: 10000 },
       (err, stdout) => {
@@ -68,15 +130,19 @@ function createStickersModule(ctx) {
 
   function resolveUrls(stickers) {
     return (stickers || []).map((s) => {
-      if (
-        s.kind === 'image' &&
-        s.value &&
-        !s.value.startsWith('http') &&
-        !s.value.startsWith('data:') &&
-        !s.value.startsWith('file:')
-      ) {
-        const fullPath = path.isAbsolute(s.value) ? s.value : path.join(stickersDir, s.value);
-        return { ...s, srcUrl: fs.existsSync(fullPath) ? pathToFileURL(fullPath).href : '' };
+      if (s.kind === 'image' && s.value) {
+        const val = String(s.value).trim();
+        if (val.startsWith('http://') || val.startsWith('https://')) {
+          return { ...s, srcUrl: isAllowedStickerUrl(val) ? val : '' };
+        }
+        if (val.startsWith('data:image/')) {
+          return { ...s, srcUrl: val };
+        }
+        if (val.startsWith('file:')) {
+          return { ...s, srcUrl: '' };
+        }
+        const contained = resolveContainedFile(stickersDir, val);
+        return { ...s, srcUrl: contained ? pathToFileURL(contained).href : '' };
       }
       return { ...s, srcUrl: s.value || '' };
     });
@@ -190,16 +256,26 @@ function createStickersModule(ctx) {
   }
 
   function importFromLibrary(fileName) {
-    const safeName = path.basename(String(fileName || ''));
-    const src = path.join(STICKER_LIBRARY_DIR, safeName);
-    if (!safeName || !fs.existsSync(src)) return null;
-    const ext = path.extname(safeName) || '.png';
-    const base = path.basename(safeName, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
+    const rawName = String(fileName || '').trim();
+    if (!rawName || rawName.includes('\0')) return null;
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName) return null;
+    const ext = path.extname(safeName).toLowerCase();
+    if (!IMAGE_EXTS.has(ext)) return null;
+    const src = resolveContainedFile(STICKER_LIBRARY_DIR, safeName);
+    if (!src) return null;
+    try {
+      const st = fs.statSync(src);
+      if (!st.isFile() || st.size > MAX_LOCAL_STICKER_BYTES) return null;
+    } catch {
+      return null;
+    }
+    const base = path.basename(safeName, path.extname(safeName)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
     const destName = `${base}-${Date.now()}${ext}`;
     const dest = path.join(ensureStickersDir(), destName);
     fs.copyFileSync(src, dest);
     const displayName = path
-      .basename(safeName, ext)
+      .basename(safeName, path.extname(safeName))
       .replace(/^\d+[-_\s]*/, '')
       .replace(/[-_]+/g, ' ')
       .replace(/\b\w/g, (m) => m.toUpperCase());
@@ -238,10 +314,13 @@ function createStickersModule(ctx) {
     if (!isAllowedStickerUrl(downloadUrl)) return null;
     if (!fs.existsSync(libDest)) {
       try {
-        const res = await fetch(downloadUrl, { headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' } });
-        if (!res.ok) return null;
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length < 100 || buf.length > 10 * 1024 * 1024) return null;
+        const buf = await fetchAllowedStickerImage(downloadUrl, {
+          headers: { 'User-Agent': 'HyprAdwaitaWidgets/1.0' },
+          minBytes: 100,
+          maxBytes: 10 * 1024 * 1024,
+          timeoutMs: 10000
+        });
+        if (!buf) return null;
         fs.writeFileSync(libDest, buf);
         // Automatically HD-upscale small static PNG/JPG catalog stickers (Splatoon, Street Art, B-SIDE) to ~960px!
         if (!item.px && !item.a && STATIC_UPSCALE_EXTS.has(ext.toLowerCase())) {
@@ -290,37 +369,55 @@ function createStickersModule(ctx) {
     if (res.canceled || !res.filePaths?.length) return null;
 
     const src = res.filePaths[0];
-    const ext = path.extname(src) || '.png';
-    const base = path.basename(src, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+    if (!src || typeof src !== 'string' || src.includes('\0')) return null;
+    const ext = path.extname(src).toLowerCase();
+    if (!IMAGE_EXTS.has(ext)) return null;
+    let realSrc;
+    try {
+      const lst = fs.lstatSync(src);
+      if (lst.isSymbolicLink() || !lst.isFile() || lst.size > MAX_LOCAL_STICKER_BYTES) return null;
+      realSrc = fs.realpathSync(src);
+      const st = fs.statSync(realSrc);
+      if (!st.isFile() || st.size > MAX_LOCAL_STICKER_BYTES) return null;
+    } catch {
+      return null;
+    }
+    const base = path.basename(src, path.extname(src)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
     const fileName = `${base}-${Date.now()}${ext}`;
     const dir = ensureStickersDir();
     const dest = path.join(dir, fileName);
-    fs.copyFileSync(src, dest);
-    return { fileName, displayName: path.basename(src, ext), srcUrl: pathToFileURL(dest).href };
+    fs.copyFileSync(realSrc, dest);
+    return { fileName, displayName: path.basename(src, path.extname(src)), srcUrl: pathToFileURL(dest).href };
   }
 
   function add(sticker) {
+    if (!sticker || typeof sticker !== 'object') return null;
+    const kind = sticker.kind === undefined ? 'builtin' : String(sticker.kind);
+    if (!ALLOWED_STICKER_KINDS.has(kind)) return null;
+    const value = sticker.value === undefined ? (kind === 'builtin' ? 'jinx-cloud' : '') : String(sticker.value);
+    if (kind === 'image' && !isValidImageStickerValue(value, stickersDir)) return null;
+
     const cfg = getConfig();
     const display = screen.getPrimaryDisplay().workArea;
     const count = (cfg.stickers || []).length;
-    const size = Math.max(60, Math.min(600, Number(sticker.size || 152)));
+    const size = Math.round(clampNum(sticker.size ?? 152, 60, 600, 152));
     const created = {
       id: `stk-${Date.now()}`,
-      name: sticker.name || 'Sticker',
-      kind: sticker.kind || 'builtin',
-      value: sticker.value || 'jinx-cloud',
-      anim: sticker.anim || 'none',
-      finish: sticker.finish || 'white-outline',
-      opacity: sticker.opacity ?? 0.96,
-      rotation: Number(sticker.rotation || 0),
-      color: sticker.color || '#ff2e97',
-      color2: sticker.color2 || '#33ccff',
-      glow: Number(sticker.glow ?? 0),
-      speed: Number(sticker.speed ?? 1),
+      name: String(sticker.name || 'Sticker').slice(0, 80),
+      kind,
+      value,
+      anim: String(sticker.anim || 'none').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'none',
+      finish: String(sticker.finish || 'white-outline').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'white-outline',
+      opacity: clampOpacity(sticker.opacity, 0.96),
+      rotation: clampNum(sticker.rotation ?? 0, -360, 360, 0),
+      color: HEX_COLOR_RE.test(String(sticker.color || '').trim()) ? String(sticker.color).trim() : '#ff2e97',
+      color2: HEX_COLOR_RE.test(String(sticker.color2 || '').trim()) ? String(sticker.color2).trim() : '#33ccff',
+      glow: clampNum(sticker.glow ?? 0, 0, 100, 0),
+      speed: clampNum(sticker.speed ?? 1, 0.4, 2.5, 1),
       flipX: Boolean(sticker.flipX),
       flipY: Boolean(sticker.flipY),
       pixelated: Boolean(sticker.pixelated),
-      cropShape: sticker.cropShape || 'free',
+      cropShape: ALLOWED_CROP_SHAPES.has(sticker.cropShape) ? sticker.cropShape : 'free',
       reactive: Boolean(sticker.reactive),
       enabled: true,
       x: Math.round(display.x + display.width - size - 48 - (count % 4) * 32),
@@ -347,15 +444,54 @@ function createStickersModule(ctx) {
   }
 
   function update(id, patch) {
+    if (!patch || typeof patch !== 'object') return;
     const cfg = getConfig();
-    const isLive = Boolean(patch && patch._live);
-    const cleanPatch = { ...(patch || {}) };
-    delete cleanPatch._live;
+    const isLive = Boolean(patch._live);
+    const existing = (cfg.stickers || []).find((s) => s.id === id);
+    if (!existing) return;
+
+    const cleanPatch = {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
+    if (has('name')) cleanPatch.name = String(patch.name || 'Sticker').slice(0, 80);
+    if (has('kind')) {
+      const k = String(patch.kind);
+      if (!ALLOWED_STICKER_KINDS.has(k)) return;
+      cleanPatch.kind = k;
+    }
+    const nextKind = cleanPatch.kind || existing.kind;
+    if (has('value')) {
+      const val = String(patch.value ?? '');
+      if (nextKind === 'image' && !isValidImageStickerValue(val, stickersDir)) return;
+      cleanPatch.value = val;
+    } else if (has('kind') && nextKind === 'image' && !isValidImageStickerValue(existing.value, stickersDir)) {
+      return;
+    }
+    if (has('anim')) cleanPatch.anim = String(patch.anim || 'none').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'none';
+    if (has('finish')) cleanPatch.finish = String(patch.finish || 'clean').replace(/[^a-z0-9-]/gi, '').slice(0, 32) || 'clean';
+    if (has('opacity')) cleanPatch.opacity = clampOpacity(patch.opacity, 0.96);
+    if (has('rotation')) cleanPatch.rotation = clampNum(patch.rotation, -360, 360, 0);
+    if (has('color') && HEX_COLOR_RE.test(String(patch.color || '').trim())) cleanPatch.color = String(patch.color).trim();
+    if (has('color2') && HEX_COLOR_RE.test(String(patch.color2 || '').trim())) cleanPatch.color2 = String(patch.color2).trim();
+    if (has('glow')) cleanPatch.glow = clampNum(patch.glow, 0, 100, 0);
+    if (has('speed')) cleanPatch.speed = clampNum(patch.speed, 0.4, 2.5, 1);
+    if (has('flipX')) cleanPatch.flipX = Boolean(patch.flipX);
+    if (has('flipY')) cleanPatch.flipY = Boolean(patch.flipY);
+    if (has('pixelated')) cleanPatch.pixelated = Boolean(patch.pixelated);
+    if (has('sharpness') && ALLOWED_SHARPNESS.has(patch.sharpness)) cleanPatch.sharpness = patch.sharpness;
+    if (has('cropShape') && ALLOWED_CROP_SHAPES.has(patch.cropShape)) cleanPatch.cropShape = patch.cropShape;
+    if (has('reactive')) cleanPatch.reactive = Boolean(patch.reactive);
+    if (has('enabled')) cleanPatch.enabled = Boolean(patch.enabled);
+    if (has('x')) cleanPatch.x = Math.round(clampNum(patch.x, -10000, 10000, existing.x || 100));
+    if (has('y')) cleanPatch.y = Math.round(clampNum(patch.y, -10000, 10000, existing.y || 100));
+    if (has('width')) cleanPatch.width = Math.round(clampNum(patch.width, 60, 600, existing.width || 152));
+    if (has('height')) cleanPatch.height = Math.round(clampNum(patch.height, 60, 600, existing.height || 152));
+    if (has('size')) cleanPatch.size = Math.round(clampNum(patch.size, 60, 600, existing.width || 152));
+
     cfg.stickers = (cfg.stickers || []).map((s) => {
       if (s.id !== id) return s;
       const next = { ...s, ...cleanPatch };
       if (cleanPatch.size) {
-        const sz = Math.max(60, Math.min(600, Number(cleanPatch.size)));
+        const sz = cleanPatch.size;
         next.width = sz;
         next.height = sz;
         const win = windows.get(id);
@@ -386,8 +522,8 @@ function createStickersModule(ctx) {
     const cfg = getConfig();
     const stk = (cfg.stickers || []).find((s) => s.id === id);
     if (!stk || stk.kind !== 'image' || !stk.value) return { ok: false };
-    const srcPath = path.isAbsolute(stk.value) ? stk.value : path.join(stickersDir, stk.value);
-    if (!fs.existsSync(srcPath)) return { ok: false };
+    const srcPath = resolveContainedFile(stickersDir, stk.value);
+    if (!srcPath) return { ok: false };
     const ext = path.extname(srcPath).toLowerCase();
     if (!STATIC_UPSCALE_EXTS.has(ext)) return { ok: false, reason: 'animated' };
 

@@ -3,7 +3,18 @@
 // with Binance fallback for crypto pairs.
 
 const CACHE_TTL_MS = 45 * 1000;
+const MAX_CACHE_ENTRIES = 200;
+const MAX_SYMBOLS = 30;
 const cache = new Map();
+
+function setCacheEntry(key, value) {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    cache.delete(oldestKey);
+  }
+}
 
 const FRIENDLY_NAMES = {
   '^GSPC': 'S&P 500',
@@ -138,7 +149,7 @@ async function fetchBinanceFallback(symbol) {
 }
 
 async function getQuotes(symbols = [], forceRefresh = false) {
-  const unique = [...new Set(symbols.map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
+  const unique = [...new Set(symbols.map((s) => String(s).trim().toUpperCase()).filter(Boolean))].slice(0, MAX_SYMBOLS);
   if (!unique.length) return [];
 
   const now = Date.now();
@@ -153,13 +164,13 @@ async function getQuotes(symbols = [], forceRefresh = false) {
       const chunk = toFetch.slice(i, i + 15);
       const results = await fetchYahooSparkBatch(chunk);
       for (const [sym, data] of results.entries()) {
-        cache.set(sym, data);
+        setCacheEntry(sym, data);
       }
       // Fallback for any missing crypto symbols
       for (const sym of chunk) {
         if (!results.has(sym)) {
           const cryptoData = await fetchBinanceFallback(sym);
-          if (cryptoData) cache.set(sym, cryptoData);
+          if (cryptoData) setCacheEntry(sym, cryptoData);
         }
       }
     }

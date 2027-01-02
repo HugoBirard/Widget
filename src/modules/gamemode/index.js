@@ -4,7 +4,16 @@
 // them cleanly as soon as the game exits.
 // =============================================================================
 
+const fs = require('fs');
+const path = require('path');
 const { execFile } = require('child_process');
+
+const TASKLIST_EXE = path.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'tasklist.exe'
+);
+const PS_EXE = fs.existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps';
 
 const DEFAULT_GAME_PROCESSES = [
   'valorant-win64-shipping.exe',
@@ -30,7 +39,7 @@ function createAutoGameModeWatcher({ getConfig, onStateChange }) {
   function listProcessNames() {
     return new Promise((resolve) => {
       if (process.platform === 'win32') {
-        execFile('tasklist.exe', ['/FO', 'CSV', '/NH'], { timeout: 3000, windowsHide: true }, (err, stdout) => {
+        execFile(TASKLIST_EXE, ['/FO', 'CSV', '/NH'], { timeout: 3000, windowsHide: true }, (err, stdout) => {
           if (err) return resolve([]);
           const names = String(stdout || '')
             .split(/\r?\n/)
@@ -42,7 +51,7 @@ function createAutoGameModeWatcher({ getConfig, onStateChange }) {
           resolve(names);
         });
       } else {
-        execFile('ps', ['-A', '-o', 'comm='], { timeout: 2500 }, (err, stdout) => {
+        execFile(PS_EXE, ['-A', '-o', 'comm='], { timeout: 2500 }, (err, stdout) => {
           if (err) return resolve([]);
           const names = String(stdout || '')
             .split(/\r?\n/)

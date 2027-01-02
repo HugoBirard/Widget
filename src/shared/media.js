@@ -1,6 +1,24 @@
 // Cross-platform Now Playing, HD Album Art, Timeline & Media Controls (Windows · Linux MPRIS · macOS)
 // Zero npm dependencies, 100% user-mode & Vanguard-safe.
+const path = require('path');
 const { execFile } = require('child_process');
+
+const POWERSHELL_EXE = path.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe'
+);
+
+function isSafeHttpsUrl(raw) {
+  try {
+    const parsed = new URL(String(raw || '').trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 let cachedMedia = {
   title: 'Aucune lecture',
@@ -61,8 +79,8 @@ async function fetchJsonTimeout(url, ms = 2600) {
 }
 
 async function resolveArtwork(artist, title, album, nativeUrl = '') {
-  if (nativeUrl && /^(https?:|data:|file:)/i.test(nativeUrl)) {
-    return { url: nativeUrl, album: album || '' };
+  if (nativeUrl && isSafeHttpsUrl(nativeUrl)) {
+    return { url: String(nativeUrl).trim(), album: album || '' };
   }
   const cleanTitle = String(title || '').trim();
   const cleanArtist = String(artist || '').trim();
@@ -100,6 +118,8 @@ async function resolveArtwork(artist, title, album, nativeUrl = '') {
       if (!foundAlbum && first.collectionName) foundAlbum = first.collectionName;
     }
   }
+
+  if (!isSafeHttpsUrl(foundUrl)) foundUrl = '';
 
   if (artworkCache.size > 120) {
     const firstKey = artworkCache.keys().next().value;
@@ -170,7 +190,7 @@ if (-not $res.title) {
 }
 $res | ConvertTo-Json -Compress
 `;
-  const out = await runCmd('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psScript], 3500);
+  const out = await runCmd(POWERSHELL_EXE, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psScript], 3500);
   if (!out) return null;
   try {
     const parsed = JSON.parse(out);
@@ -251,7 +271,7 @@ async function getMediaStatus(force = false) {
       playing: Boolean(info.playing),
       position: Number(info.position || 0),
       duration: Number(info.duration || 0),
-      artworkUrl: art.url || '',
+      artworkUrl: isSafeHttpsUrl(art.url) ? art.url : '',
       updatedAt: Date.now()
     };
   } else {
@@ -298,7 +318,7 @@ if ($sess) {
   Await ($sess.${methodMap[act]}()) ([bool]) | Out-Null
 }
 `;
-      await runCmd('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps], 3000);
+      await runCmd(POWERSHELL_EXE, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps], 3000);
       cachedMedia.updatedAt = 0;
       return true;
     }
@@ -314,7 +334,7 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; pu
 [MediaKey]::keybd_event(${vk}, 0, 0, [UIntPtr]::Zero)
 [MediaKey]::keybd_event(${vk}, 0, 2, [UIntPtr]::Zero)
 `;
-    await runCmd('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps], 2500);
+    await runCmd(POWERSHELL_EXE, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps], 2500);
     cachedMedia.updatedAt = 0;
     return true;
   }

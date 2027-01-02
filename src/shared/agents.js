@@ -147,17 +147,44 @@ function describeToolCall(name, rawArgs) {
 
 // Per-conversation parse cache: id -> { mtimeMs, size, parsed }
 const parseCache = new Map();
+const MAX_TRANSCRIPT_BYTES = 10 * 1024 * 1024;
+const MAX_PARSE_CACHE_ENTRIES = 100;
 
-function parseTranscript(agentId, transcriptPath) {
+function isContainedPath(baseDir, targetPath) {
+  const base = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
+  const target = process.platform === 'win32' ? targetPath.toLowerCase() : targetPath;
+  const rel = path.relative(base, target);
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function setBoundedCache(key, value) {
+  if (parseCache.has(key)) {
+    parseCache.delete(key);
+  } else if (parseCache.size >= MAX_PARSE_CACHE_ENTRIES) {
+    const oldestKey = parseCache.keys().next().value;
+    if (oldestKey !== undefined) parseCache.delete(oldestKey);
+  }
+  parseCache.set(key, value);
+}
+
+function parseTranscript(agentId, transcriptPath, baseDir = null) {
   let stat;
   try {
-    stat = fs.statSync(transcriptPath);
+    stat = fs.lstatSync(transcriptPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return null;
+    if (stat.size > MAX_TRANSCRIPT_BYTES) return null;
+    if (baseDir) {
+      const realBase = fs.realpathSync(baseDir);
+      const realTarget = fs.realpathSync(transcriptPath);
+      if (!isContainedPath(realBase, realTarget)) return null;
+    }
   } catch {
     return null;
   }
 
   const cached = parseCache.get(agentId);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    setBoundedCache(agentId, cached);
     return cached.parsed;
   }
 
@@ -427,7 +454,7 @@ function parseTranscript(agentId, transcriptPath) {
     _lastPlannerCalledAsk: lastPlannerCalledAsk
   };
 
-  parseCache.set(agentId, { mtimeMs: stat.mtimeMs, size: stat.size, parsed });
+  setBoundedCache(agentId, { mtimeMs: stat.mtimeMs, size: stat.size, parsed });
   return parsed;
 }
 
@@ -469,10 +496,10 @@ function getAgentsSnapshot(options = {}) {
     } catch {}
 
     for (const entry of entries) {
-      if (!entry.isDirectory() || !UUID_RE.test(entry.name)) continue;
+      if (entry.isSymbolicLink() || !entry.isDirectory() || !UUID_RE.test(entry.name)) continue;
       const tPath = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
       if (!fs.existsSync(tPath)) continue;
-      const parsed = parseTranscript(entry.name, tPath);
+      const parsed = parseTranscript(entry.name, tPath, brainDir);
       if (!parsed) continue;
 
       const item = { ...parsed, subagents: [], runningSubagents: 0 };
@@ -602,8 +629,18 @@ function getAgentsSnapshot(options = {}) {
 function resolveAgentFolder(agentId) {
   const clean = String(agentId || '').trim();
   if (!UUID_RE.test(clean)) return null;
-  const full = path.join(getBrainDir(), clean);
-  return fs.existsSync(full) ? full : null;
+  const baseDir = getBrainDir();
+  const full = path.join(baseDir, clean);
+  try {
+    const lst = fs.lstatSync(full);
+    if (lst.isSymbolicLink() || !lst.isDirectory()) return null;
+    const realBase = fs.realpathSync(baseDir);
+    const realTarget = fs.realpathSync(full);
+    if (!isContainedPath(realBase, realTarget)) return null;
+    return realTarget;
+  } catch {
+    return null;
+  }
 }
 
 module.exports = {

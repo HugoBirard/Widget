@@ -10,10 +10,11 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
 
   function formatInline(raw) {
-    let s = esc(raw);
+    let s = esc(String(raw ?? '').replace(/\u0000/g, ''));
     // Inline code first (protect content from emphasis rules)
     const codeTokens = [];
     s = s.replace(/`([^`]+)`/g, (_m, code) => {
@@ -21,19 +22,35 @@
       codeTokens.push(`<code class="rr-code-inline">${code}</code>`);
       return `\u0000CODE${idx}\u0000`;
     });
-    // Links [label](url)
-    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, href) => {
-      const safe = /^(https?:\/\/|file:\/\/)/i.test(href) ? href : '#';
-      if (safe.startsWith('http')) {
-        return `<a class="rr-link" href="${safe}" data-ext-url="${safe}">${label} ↗</a>`;
+    // Links [label](url) — strictly validate via new URL() (https: only), reject control chars/placeholders,
+    // and tokenize generated HTML before emphasis rules so `*` / `**` inside URLs or attributes cannot corrupt markup
+    const linkTokens = [];
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, rawHref) => {
+      if (/[\u0000-\u001f\u007f]/.test(rawHref)) {
+        return label;
       }
-      return `<span class="rr-file-pill" title="${href}">${label}</span>`;
+      const decodedHref = rawHref.replace(/&amp;/g, '&');
+      let parsed = null;
+      try {
+        parsed = new URL(decodedHref);
+      } catch {
+        parsed = null;
+      }
+      const idx = linkTokens.length;
+      if (parsed && parsed.protocol === 'https:') {
+        const safeHref = esc(parsed.href);
+        linkTokens.push(`<a class="rr-link" href="${safeHref}" data-ext-url="${safeHref}">${label} ↗</a>`);
+      } else {
+        linkTokens.push(`<span class="rr-file-pill" title="${esc(decodedHref)}">${label}</span>`);
+      }
+      return `\u0000LINK${idx}\u0000`;
     });
     // Bold + Italic
     s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
-    // Restore inline code
+    // Restore links first (so inline code inside link labels is also restored), then inline code
+    s = s.replace(/\u0000LINK(\d+)\u0000/g, (_m, i) => linkTokens[Number(i)] || '');
     s = s.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeTokens[Number(i)] || '');
     return s;
   }
@@ -1002,8 +1019,8 @@
       api.onConfigUpdated((newCfg) => {
         if (newCfg) {
           document.documentElement.setAttribute('data-theme', newCfg.theme === 'light' ? 'light' : 'dark');
-          if (newCfg.appearance?.accent) {
-            document.documentElement.style.setProperty('--accent', newCfg.appearance.accent);
+          if (newCfg.appearance?.accent && /^#[0-9a-fA-F]{3,8}$/.test(String(newCfg.appearance.accent).trim())) {
+            document.documentElement.style.setProperty('--accent', String(newCfg.appearance.accent).trim());
           }
           loadDoc(currentFile, false);
         }
@@ -1014,4 +1031,7 @@
   }
 
   root.mountRecapReader = mountRecapReader;
-})(window);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { esc, formatInline, parseMarkdownToEditorial, mountRecapReader };
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

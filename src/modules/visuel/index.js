@@ -9,13 +9,27 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
+const POWERSHELL_EXE = path.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe'
+);
+
 function createVisuelModule() {
   const backupDir = path.join(os.homedir(), 'Documents', 'Windows-Original-Backup');
   const modeFile = path.join(backupDir, 'mode.txt');
   const switchScript = path.join(backupDir, 'Switch-Rendu.ps1');
 
   function isAvailable() {
-    return process.platform === 'win32' && fs.existsSync(switchScript);
+    if (process.platform !== 'win32') return false;
+    try {
+      const st = fs.lstatSync(switchScript);
+      return st.isFile() && !st.isSymbolicLink();
+    } catch {
+      return false;
+    }
   }
 
   function getMode() {
@@ -37,7 +51,7 @@ function createVisuelModule() {
     const mod = scope === 'all' ? 'all' : 'visuel';
     try {
       const child = spawn(
-        'powershell.exe',
+        POWERSHELL_EXE,
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', switchScript, '-TargetMode', mode, '-Module', mod],
         { detached: true, stdio: 'ignore', windowsHide: true }
       );
