@@ -132,7 +132,7 @@ const DEFAULT_CONFIG = {
       maxAgents: 10,
       activityLogLimit: 6,
       sortBy: 'status_recent',     // 'status_recent' | 'recent' | 'tokens'
-      refreshSec: 1                // 1 | 2 | 5
+      refreshSec: 3                // 1 | 2 | 3 | 5
     },
     recap: {
       openedEffect: 'calm',        // 'calm' (Halo émeraude) | 'stamp' (Tampon LU) | 'dim' (Discret estompé)

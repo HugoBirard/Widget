@@ -22,6 +22,7 @@ const api = window.widgetAPI || {
   openStudio: async () => { window.location.search = '?studio=1'; },
   pickStickerImage: async () => null,
   listStickerLibrary: async () => [],
+  getCatalogMeta: async () => (await api.getConfig())?.stickerCatalogMeta || null,
   addLibrarySticker: async () => api.getConfig(),
   queryStickerCatalog: async (params = {}) => {
     const q = new URLSearchParams();
@@ -159,6 +160,27 @@ let state = null;
 const root = document.getElementById('root');
 const liveUpdaters = [];
 
+function isPaused() {
+  return Boolean(document.hidden || state?.effectiveGameMode || state?.systemPaused);
+}
+
+function syncPausedClass() {
+  document.body.classList.toggle('paused', isPaused());
+}
+
+document.addEventListener('visibilitychange', syncPausedClass);
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.onload = () => resolve();
+    s.onerror = (err) => reject(err);
+    document.head.appendChild(s);
+  });
+}
+
 function isWidgetTransparent(cfg, widgetId) {
   if (!cfg || !widgetId) return false;
   return Boolean(cfg.widgets?.[widgetId]?.transparent);
@@ -208,6 +230,7 @@ function applyGlobalTheme(cfg) {
   document.body.classList.toggle('editing', !locked);
   document.body.classList.toggle('peeking', Boolean(cfg.peekMode));
   document.body.classList.toggle('media-playing', Boolean(cfg.mediaPlaying));
+  syncPausedClass();
   applyTransparentClasses(cfg);
   if (locked && document.activeElement && document.activeElement !== document.body) {
     try { document.activeElement.blur(); } catch {}
@@ -475,21 +498,38 @@ function mountClockWidget(container) {
     fcEl.classList.toggle('hidden', !showFc);
   };
 
-  const tick = () => {
+  let lastDateKey = '';
+  let lastHm = '';
+  let lastSec = '';
+
+  const tick = (force = false) => {
+    if (!force && isPaused()) return;
     const d = state.display?.clock || {};
     const now = new Date();
-    hmEl.textContent = now.toLocaleTimeString('fr-FR', {
+    const nextHm = now.toLocaleTimeString('fr-FR', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: d.format24h === false
     });
-    secEl.textContent = String(now.getSeconds()).padStart(2, '0');
-    dateEl.textContent = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (nextHm !== lastHm) {
+      lastHm = nextHm;
+      hmEl.textContent = nextHm;
+    }
+    const nextSec = String(now.getSeconds()).padStart(2, '0');
+    if (nextSec !== lastSec) {
+      lastSec = nextSec;
+      secEl.textContent = nextSec;
+    }
+    const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+    if (dateKey !== lastDateKey) {
+      lastDateKey = dateKey;
+      dateEl.textContent = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    }
   };
   applyDisplay();
-  tick();
-  setInterval(tick, 1000);
-  liveUpdaters.push(() => { applyDisplay(); tick(); });
+  tick(true);
+  setInterval(() => tick(false), 1000);
+  liveUpdaters.push(() => { applyDisplay(); tick(true); });
 
   const loadWx = async (force = false) => {
     const wx = await api.getWeather(state.city, force);
@@ -524,7 +564,10 @@ function mountClockWidget(container) {
   };
 
   loadWx();
-  setInterval(() => loadWx(false), 10 * 60 * 1000);
+  setInterval(() => {
+    if (isPaused()) return;
+    loadWx(false);
+  }, 10 * 60 * 1000);
 
   container.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-action]');
@@ -641,7 +684,10 @@ function mountStocksWidget(container) {
   };
 
   loadStocks();
-  setInterval(() => loadStocks(false), 60 * 1000);
+  setInterval(() => {
+    if (isPaused()) return;
+    loadStocks(false);
+  }, 60 * 1000);
   liveUpdaters.push(() => renderQuotes(lastQuotes));
 
   container.addEventListener('click', async (e) => {
@@ -760,7 +806,10 @@ function mountSystemWidget(container) {
 
   applyDisplay();
   refresh();
-  setInterval(refresh, 2500);
+  setInterval(() => {
+    if (isPaused()) return;
+    refresh();
+  }, 2500);
   liveUpdaters.push(applyDisplay);
 
   container.addEventListener('click', (e) => {
@@ -928,6 +977,7 @@ function mountPomodoroWidget(container) {
     if (running) return;
     running = true;
     timerId = setInterval(() => {
+      if (isPaused()) return;
       if (mode === 'chrono') {
         elapsed += 1;
       } else if (remaining > 0) {
@@ -1472,10 +1522,22 @@ function mountMediaWidget(container) {
     applyView();
   };
 
-  loadMedia(true);
+  let mediaPollTimer = null;
+  const scheduleMediaPoll = () => {
+    clearTimeout(mediaPollTimer);
+    const delay = lastInfo && lastInfo.playing ? 5000 : 12000;
+    mediaPollTimer = setTimeout(async () => {
+      if (!isPaused()) {
+        await loadMedia(false);
+      }
+      scheduleMediaPoll();
+    }, delay);
+  };
+
+  loadMedia(true).finally(scheduleMediaPoll);
   liveUpdaters.push(applyView);
-  setInterval(() => loadMedia(false), 3000);
   setInterval(() => {
+    if (isPaused()) return;
     if (!lastInfo || !lastInfo.playing || !lastInfo.duration) return;
     const now = Date.now();
     localPos = Math.min(lastInfo.duration, localPos + (now - lastTickAt) / 1000);
@@ -1588,7 +1650,10 @@ function mountCountdownWidget(container) {
   };
 
   renderList();
-  setInterval(renderList, 60 * 1000);
+  setInterval(() => {
+    if (isPaused()) return;
+    renderList();
+  }, 60 * 1000);
   liveUpdaters.push(renderList);
 
   container.addEventListener('click', async (e) => {
@@ -1669,8 +1734,9 @@ function mountAgentsWidget(container) {
   const expandedAgents = new Set();
   const expandedSubs = new Set();
   let lastSnap = null;
+  let lastRenderSig = '';
   let pollTimer = null;
-  let currentIntervalMs = 1000;
+  let currentIntervalMs = 3000;
   let busy = false;
 
   const STATUS_LABELS = {
@@ -1724,7 +1790,7 @@ function mountAgentsWidget(container) {
     maxAgents: 10,
     activityLogLimit: 6,
     sortBy: 'status_recent',
-    refreshSec: 1,
+    refreshSec: 3,
     ...(state.display?.agents || {})
   });
 
@@ -1735,10 +1801,43 @@ function mountAgentsWidget(container) {
     }
   };
 
+  const computeRenderSignature = (snap, opts) => {
+    const sum = snap.summary || {};
+    const agentsSig = (snap.agents || []).map((a) => {
+      const subsSig = (a.subagents || [])
+        .map((s) => `${s.id}:${s.status}:${s.focus || s.currentAction || ''}`)
+        .join(',');
+      const evSig = expandedAgents.has(a.id)
+        ? (a.recentEvents || []).map((ev) => `${ev.ts}:${ev.label}:${ev.status}`).join(',')
+        : '';
+      return [
+        a.id,
+        a.status,
+        a.title,
+        a.focus,
+        a.currentAction,
+        a.stepsDone,
+        a.stepsTotal,
+        a.activeStepTitle,
+        a.model,
+        a.tokens?.total || 0,
+        opts.showTimer ? fmtAgo(a.idleSeconds) : '',
+        expandedAgents.has(a.id) ? 1 : 0,
+        expandedSubs.has(a.id) ? 1 : 0,
+        subsSig,
+        evSig
+      ].join('|');
+    }).join('||');
+    return `${sum.running}:${sum.waiting}:${sum.total}|${opts.filterMode}:${opts.compact}:${opts.showStatusBadge}:${opts.showFocus}:${opts.showSteps}:${opts.showSubagents}:${opts.showActivityLog}:${opts.showModel}:${opts.showTokens}:${opts.showTimer}|${agentsSig}`;
+  };
+
   const renderSnapshot = (snap) => {
     if (!snap) return;
     lastSnap = snap;
     const opts = getOpts();
+    const sig = computeRenderSignature(snap, opts);
+    if (sig === lastRenderSig) return;
+    lastRenderSig = sig;
     const sum = snap.summary || {};
 
     beaconEl.className = 'agent-beacon' + (sum.running > 0 ? ' is-running' : sum.waiting > 0 ? ' is-waiting' : '');
@@ -1876,11 +1975,14 @@ function mountAgentsWidget(container) {
   };
 
   const schedulePolling = () => {
-    const ms = Math.max(500, Math.min(10000, Number(getOpts().refreshSec || 1) * 1000));
+    const ms = Math.max(500, Math.min(10000, Number(getOpts().refreshSec || 3) * 1000));
     if (pollTimer && ms === currentIntervalMs) return;
     if (pollTimer) clearInterval(pollTimer);
     currentIntervalMs = ms;
-    pollTimer = setInterval(poll, ms);
+    pollTimer = setInterval(() => {
+      if (isPaused()) return;
+      poll();
+    }, ms);
   };
 
   syncFilterButtons();
@@ -2108,7 +2210,10 @@ function mountRecapWidget(container) {
   };
 
   poll();
-  setInterval(poll, 15000);
+  setInterval(() => {
+    if (isPaused()) return;
+    poll();
+  }, 15000);
   liveUpdaters.push(() => {
     if (lastSnap) renderSnapshot(lastSnap);
     poll();
@@ -2265,14 +2370,20 @@ async function init() {
   state = await api.getConfig();
   applyGlobalTheme(state);
 
-  if (isStudio && window.mountStudioApp) {
-    window.mountStudioApp(root, api, state, initialTab);
-    return;
+  if (isStudio) {
+    if (!window.mountStudioApp) await loadScript('./studio.js');
+    if (window.mountStudioApp) {
+      window.mountStudioApp(root, api, state, initialTab);
+      return;
+    }
   }
 
-  if (isRecapReader && window.mountRecapReader) {
-    window.mountRecapReader(root, api, state, initialFile);
-    return;
+  if (isRecapReader) {
+    if (!window.mountRecapReader) await loadScript('./recap-reader.js');
+    if (window.mountRecapReader) {
+      window.mountRecapReader(root, api, state, initialFile);
+      return;
+    }
   }
 
   api.onConfigUpdated((newCfg) => {

@@ -1,7 +1,8 @@
 // Cross-platform Now Playing, HD Album Art, Timeline & Media Controls (Windows · Linux MPRIS · macOS)
 // Zero npm dependencies, 100% user-mode & Vanguard-safe.
 const path = require('path');
-const { execFile } = require('child_process');
+const fs = require('fs');
+const { execFile, spawn } = require('child_process');
 
 const POWERSHELL_EXE = path.join(
   process.env.SystemRoot || 'C:\\Windows',
@@ -10,6 +11,8 @@ const POWERSHELL_EXE = path.join(
   'v1.0',
   'powershell.exe'
 );
+const MEDIA_WORKER_SCRIPT = path.join(__dirname, 'win-media-worker.ps1');
+const CACHE_TTL_MS = 4000;
 
 function isSafeHttpsUrl(raw) {
   try {
@@ -129,68 +132,143 @@ async function resolveArtwork(artist, title, album, nativeUrl = '') {
   return { url: foundUrl, album: foundAlbum };
 }
 
-async function queryWindowsMedia() {
-  // Primary: Native Windows GSMTC filtered EXCLUSIVELY to Spotify (ignores Firefox/YouTube/Chrome/Edge/etc.)
-  // Fallback: Fast Spotify.exe window title check if no Spotify GSMTC session is active.
-  const psScript = `
-$ErrorActionPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$res = [ordered]@{ title = ''; artist = ''; album = ''; source = ''; playing = $false; position = 0; duration = 0; artworkUrl = '' }
-try {
-  Add-Type -AssemblyName System.Runtime.WindowsRuntime
-  $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
-  function Await($WinRtTask, $ResultType) {
-    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
-    $netTask = $asTask.Invoke($null, @($WinRtTask))
-    $netTask.Wait(1500) | Out-Null
-    return $netTask.Result
-  }
-  [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
-  $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-  $sess = if ($mgr) { $mgr.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1 } else { $null }
-  if ($sess) {
-    $props = Await ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-    $pb = $sess.GetPlaybackInfo()
-    $tl = $sess.GetTimelineProperties()
-    if ($props -and ($props.Title -or $props.Artist)) {
-      $res.title = [string]$props.Title
-      $res.artist = [string]$props.Artist
-      $res.album = [string]$props.AlbumTitle
-      $res.source = 'Spotify'
-      $res.playing = ($pb -and $pb.PlaybackStatus.ToString() -eq 'Playing')
-      if ($tl) {
-        $posSec = [math]::Max(0, [int][math]::Floor($tl.Position.TotalSeconds))
-        $durSec = [math]::Max(0, [int][math]::Floor($tl.EndTime.TotalSeconds))
-        if ($durSec -gt 0 -and $durSec -lt 86400) {
-          $res.position = [math]::Min($posSec, $durSec)
-          $res.duration = $durSec
-        }
-      }
-    }
-  }
-} catch {}
+// Persistent Windows PowerShell GSMTC worker (0 cold spawns/min after init)
+let mediaWorker = null;
+let mediaWorkerBuffer = '';
+let mediaWorkerQueue = [];
+let mediaWorkerBusy = false;
+let pendingMediaPromise = null;
 
-if (-not $res.title) {
-  $sp = Get-Process -Name 'Spotify' | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object -First 1
-  if ($sp) {
-    $t = $sp.MainWindowTitle.Trim()
-    if ($t -match ' - ' -and $t -notmatch '^Spotify') {
-      $parts = $t -split ' - ', 2
-      $res.artist = $parts[0].Trim()
-      $res.title = $parts[1].Trim()
-      $res.source = 'Spotify'
-      $res.playing = $true
-    } else {
-      $res.title = 'Spotify en pause'
-      $res.artist = 'Clique sur ▶ pour reprendre'
-      $res.source = 'Spotify'
-      $res.playing = $false
-    }
+function flushWorkerQueueWithNull() {
+  const pending = mediaWorkerQueue.splice(0);
+  mediaWorkerBusy = false;
+  for (const item of pending) {
+    clearTimeout(item.timer);
+    item.resolve('');
   }
 }
-$res | ConvertTo-Json -Compress
-`;
-  const out = await runCmd(POWERSHELL_EXE, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psScript], 3500);
+
+function processWorkerQueue() {
+  if (mediaWorkerBusy || !mediaWorkerQueue.length) return;
+  if (!mediaWorker || !mediaWorker.stdin || mediaWorker.stdin.destroyed) {
+    flushWorkerQueueWithNull();
+    return;
+  }
+  const current = mediaWorkerQueue[0];
+  mediaWorkerBusy = true;
+  current.timer = setTimeout(() => {
+    if (mediaWorkerQueue[0] === current) {
+      mediaWorkerQueue.shift();
+      mediaWorkerBusy = false;
+      current.resolve('');
+      // Reset stuck worker so next request starts cleanly
+      shutdownMediaWorker();
+    }
+  }, current.timeoutMs);
+  try {
+    mediaWorker.stdin.write(`${current.command}\n`);
+  } catch {
+    clearTimeout(current.timer);
+    mediaWorkerQueue.shift();
+    mediaWorkerBusy = false;
+    current.resolve('');
+    shutdownMediaWorker();
+  }
+}
+
+function ensureMediaWorker() {
+  if (process.platform !== 'win32') return null;
+  if (mediaWorker && !mediaWorker.killed && mediaWorker.exitCode === null) return mediaWorker;
+  if (!fs.existsSync(MEDIA_WORKER_SCRIPT)) return null;
+
+  mediaWorkerBuffer = '';
+  const child = spawn(
+    POWERSHELL_EXE,
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', MEDIA_WORKER_SCRIPT],
+    { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
+  );
+
+  // Unref child & pipes so short-lived scripts / node:test exit cleanly without hanging
+  try { child.unref(); } catch {}
+  try { if (child.stdin && typeof child.stdin.unref === 'function') child.stdin.unref(); } catch {}
+  try { if (child.stdout && typeof child.stdout.unref === 'function') child.stdout.unref(); } catch {}
+
+  mediaWorker = child;
+
+  if (child.stdout) {
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      if (mediaWorker !== child) return;
+      mediaWorkerBuffer += chunk;
+      let nl;
+      while ((nl = mediaWorkerBuffer.indexOf('\n')) !== -1) {
+        const line = mediaWorkerBuffer.slice(0, nl).trim();
+        mediaWorkerBuffer = mediaWorkerBuffer.slice(nl + 1);
+        if (!line || line === 'READY') continue;
+        if (mediaWorkerBusy && mediaWorkerQueue.length) {
+          const current = mediaWorkerQueue.shift();
+          clearTimeout(current.timer);
+          mediaWorkerBusy = false;
+          current.resolve(line);
+          processWorkerQueue();
+        }
+      }
+    });
+  }
+
+  child.on('error', () => {
+    if (mediaWorker === child) {
+      mediaWorker = null;
+      flushWorkerQueueWithNull();
+    }
+  });
+
+  child.on('exit', () => {
+    if (mediaWorker === child) {
+      mediaWorker = null;
+      flushWorkerQueueWithNull();
+    }
+  });
+
+  return child;
+}
+
+function sendMediaWorkerCommand(command, timeoutMs = 4500) {
+  return new Promise((resolve) => {
+    const worker = ensureMediaWorker();
+    if (!worker || !worker.stdin || worker.stdin.destroyed) {
+      return resolve('');
+    }
+    mediaWorkerQueue.push({ command, timeoutMs, resolve, timer: null });
+    processWorkerQueue();
+  });
+}
+
+function shutdownMediaWorker() {
+  const child = mediaWorker;
+  mediaWorker = null;
+  mediaWorkerBuffer = '';
+  flushWorkerQueueWithNull();
+  if (!child) return;
+  try {
+    if (child.stdin && !child.stdin.destroyed) {
+      child.stdin.write('EXIT\n');
+      child.stdin.end();
+    }
+  } catch {}
+  try {
+    if (!child.killed && child.exitCode === null) {
+      child.kill();
+    }
+  } catch {}
+}
+
+process.once('beforeExit', shutdownMediaWorker);
+process.once('exit', shutdownMediaWorker);
+
+async function queryWindowsMedia() {
+  // Persistent PowerShell GSMTC worker (0 cold spawns/min after initial warm-up)
+  const out = await sendMediaWorkerCommand('QUERY', 5000);
   if (!out) return null;
   try {
     const parsed = JSON.parse(out);
@@ -253,41 +331,49 @@ async function queryMacMedia() {
 }
 
 async function getMediaStatus(force = false) {
-  if (!force && Date.now() - cachedMedia.updatedAt < 2200) {
+  if (!force && Date.now() - cachedMedia.updatedAt < CACHE_TTL_MS) {
     return cachedMedia;
   }
-  let info = null;
-  if (process.platform === 'win32') info = await queryWindowsMedia();
-  else if (process.platform === 'linux') info = await queryLinuxMedia();
-  else if (process.platform === 'darwin') info = await queryMacMedia();
-
-  if (info && (info.title || info.source)) {
-    const art = await resolveArtwork(info.artist, info.title, info.album, info.artworkUrl);
-    cachedMedia = {
-      title: info.title || 'Aucune lecture',
-      artist: info.artist || '',
-      album: art.album || info.album || '',
-      source: info.source || '',
-      playing: Boolean(info.playing),
-      position: Number(info.position || 0),
-      duration: Number(info.duration || 0),
-      artworkUrl: isSafeHttpsUrl(art.url) ? art.url : '',
-      updatedAt: Date.now()
-    };
-  } else {
-    cachedMedia = {
-      title: 'Aucune lecture',
-      artist: 'Lance Spotify',
-      album: '',
-      source: 'Spotify',
-      playing: false,
-      position: 0,
-      duration: 0,
-      artworkUrl: '',
-      updatedAt: Date.now()
-    };
+  if (pendingMediaPromise) {
+    return pendingMediaPromise;
   }
-  return cachedMedia;
+  pendingMediaPromise = (async () => {
+    let info = null;
+    if (process.platform === 'win32') info = await queryWindowsMedia();
+    else if (process.platform === 'linux') info = await queryLinuxMedia();
+    else if (process.platform === 'darwin') info = await queryMacMedia();
+
+    if (info && (info.title || info.source)) {
+      const art = await resolveArtwork(info.artist, info.title, info.album, info.artworkUrl);
+      cachedMedia = {
+        title: info.title || 'Aucune lecture',
+        artist: info.artist || '',
+        album: art.album || info.album || '',
+        source: info.source || '',
+        playing: Boolean(info.playing),
+        position: Number(info.position || 0),
+        duration: Number(info.duration || 0),
+        artworkUrl: isSafeHttpsUrl(art.url) ? art.url : '',
+        updatedAt: Date.now()
+      };
+    } else {
+      cachedMedia = {
+        title: 'Aucune lecture',
+        artist: 'Lance Spotify',
+        album: '',
+        source: 'Spotify',
+        playing: false,
+        position: 0,
+        duration: 0,
+        artworkUrl: '',
+        updatedAt: Date.now()
+      };
+    }
+    return cachedMedia;
+  })().finally(() => {
+    pendingMediaPromise = null;
+  });
+  return pendingMediaPromise;
 }
 
 async function controlMedia(action) {
@@ -296,29 +382,7 @@ async function controlMedia(action) {
 
   if (process.platform === 'win32') {
     if (['play-pause', 'next', 'prev'].includes(act)) {
-      const methodMap = {
-        'play-pause': 'TryTogglePlayPauseAsync',
-        next: 'TrySkipNextAsync',
-        prev: 'TrySkipPreviousAsync'
-      };
-      const ps = `
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
-function Await($WinRtTask, $ResultType) {
-  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
-  $netTask = $asTask.Invoke($null, @($WinRtTask))
-  $netTask.Wait(1500) | Out-Null
-  return $netTask.Result
-}
-[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
-$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-$sess = if ($mgr) { $mgr.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1 } else { $null }
-if ($sess) {
-  Await ($sess.${methodMap[act]}()) ([bool]) | Out-Null
-}
-`;
-      await runCmd(POWERSHELL_EXE, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', ps], 3000);
+      await sendMediaWorkerCommand(`CTRL ${act}`, 3500);
       cachedMedia.updatedAt = 0;
       return true;
     }
@@ -363,4 +427,4 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; pu
   return false;
 }
 
-module.exports = { getMediaStatus, controlMedia };
+module.exports = { getMediaStatus, controlMedia, shutdownMediaWorker };

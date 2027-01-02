@@ -35,6 +35,7 @@ function createAutoGameModeWatcher({ getConfig, onStateChange }) {
   let timer = null;
   let detectedGame = null;
   let checking = false;
+  let paused = false;
 
   function listProcessNames() {
     return new Promise((resolve) => {
@@ -64,7 +65,7 @@ function createAutoGameModeWatcher({ getConfig, onStateChange }) {
   }
 
   async function poll() {
-    if (checking) return;
+    if (checking || paused) return;
     const cfg = getConfig();
     if (!cfg.autoGameMode) {
       if (detectedGame !== null) {
@@ -94,7 +95,7 @@ function createAutoGameModeWatcher({ getConfig, onStateChange }) {
 
   function start() {
     if (timer) return;
-    timer = setInterval(poll, 6000);
+    timer = setInterval(poll, 15000);
     setTimeout(poll, 3500);
   }
 
@@ -105,11 +106,19 @@ function createAutoGameModeWatcher({ getConfig, onStateChange }) {
     }
   }
 
+  function setPaused(nextPaused) {
+    const wasPaused = paused;
+    paused = Boolean(nextPaused);
+    if (wasPaused && !paused && timer) {
+      setTimeout(poll, 1500);
+    }
+  }
+
   function getDetectedGame() {
     return detectedGame;
   }
 
-  return { start, stop, poll, getDetectedGame, DEFAULT_GAME_PROCESSES };
+  return { start, stop, poll, setPaused, getDetectedGame, DEFAULT_GAME_PROCESSES };
 }
 
 module.exports = { createAutoGameModeWatcher, DEFAULT_GAME_PROCESSES };

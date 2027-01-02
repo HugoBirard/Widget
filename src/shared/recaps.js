@@ -63,7 +63,7 @@ function formatFrenchDate(isoDate, fallbackMs) {
   return `${d.getDate()} ${MONTHS_FR[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-function parseReportFile(fullPath, fileName) {
+function parseReportFile(fullPath, fileName, realBase = null) {
   let stat;
   try {
     stat = fs.lstatSync(fullPath);
@@ -77,9 +77,20 @@ function parseReportFile(fullPath, fileName) {
     return cached.parsed;
   }
 
+  let resolvedPath = fullPath;
+  if (realBase) {
+    try {
+      const realTarget = fs.realpathSync(fullPath);
+      if (!isInsideDir(realBase, realTarget)) return null;
+      resolvedPath = realTarget;
+    } catch {
+      return null;
+    }
+  }
+
   let raw = '';
   try {
-    raw = fs.readFileSync(fullPath, 'utf8');
+    raw = fs.readFileSync(resolvedPath, 'utf8');
   } catch {
     return cached ? cached.parsed : null;
   }
@@ -121,7 +132,7 @@ function parseReportFile(fullPath, fileName) {
 
   const parsed = {
     fileName,
-    fullPath,
+    fullPath: resolvedPath,
     isoDate,
     dateLabel: formatFrenchDate(isoDate, stat.mtimeMs),
     title: title || `Rapport du ${formatFrenchDate(isoDate, stat.mtimeMs)}`,
@@ -142,17 +153,21 @@ function getRecapSnapshot(recapState = {}, options = {}) {
   const openedMap = (recapState && typeof recapState.opened === 'object' && recapState.opened) || {};
 
   let reports = [];
-  if (fs.existsSync(dir)) {
+  let realBase = null;
+  try {
+    realBase = fs.realpathSync(dir);
+  } catch {}
+
+  if (realBase) {
     let entries = [];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = fs.readdirSync(realBase, { withFileTypes: true });
     } catch {}
 
     for (const entry of entries) {
       if (entry.isSymbolicLink() || !entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
-      const fullPath = resolveContainedRecapPath(dir, path.join(dir, entry.name));
-      if (!fullPath) continue;
-      const parsed = parseReportFile(fullPath, entry.name);
+      const candidatePath = path.join(realBase, entry.name);
+      const parsed = parseReportFile(candidatePath, entry.name, realBase);
       if (!parsed) continue;
       const openRecord = openedMap[parsed.fileName];
       const opened = Boolean(openRecord && openRecord.revisionKey === parsed.revisionKey);

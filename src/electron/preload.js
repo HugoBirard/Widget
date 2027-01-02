@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('widgetAPI', {
   openStudio: (tab = 'style') => ipcRenderer.invoke('open-studio', tab),
   pickStickerImage: () => ipcRenderer.invoke('pick-sticker-image'),
   listStickerLibrary: () => ipcRenderer.invoke('list-sticker-library'),
+  getCatalogMeta: () => ipcRenderer.invoke('get-catalog-meta'),
   addLibrarySticker: (fileName) => ipcRenderer.invoke('add-library-sticker', fileName),
   queryStickerCatalog: (params) => ipcRenderer.invoke('query-sticker-catalog', params),
   addCatalogSticker: (itemId) => ipcRenderer.invoke('add-catalog-sticker', itemId),
